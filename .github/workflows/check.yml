@@ -49,8 +49,12 @@ jobs:
           python-version: '3.13'
       - run: pip install -r requirements.txt
       - run: python -m pytest test_update.py test_observe.py -q
+      - run: npm ci
+      - if: github.event_name == 'schedule' && vars.SEAT_PROVIDER == 'ticketless' && github.event.schedule != '30 16 * * *' && github.event.schedule != '21 19 * * 3'
+        run: npx playwright install --with-deps chromium
       - id: prepare
         env:
+          SEAT_PROVIDER: ${{ vars.SEAT_PROVIDER }}
           CRON: ${{ github.event.schedule }}
           PAGES: ${{ vars.PAGES_READY }}
         run: |
@@ -67,7 +71,6 @@ jobs:
           if [ "$PAGES" = true ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
-      - run: npm ci
       - run: npm run lint && npm test && npm run build
       - if: github.event_name != 'schedule'
         run: |

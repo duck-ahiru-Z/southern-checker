@@ -2,6 +2,7 @@
 import json
 import os
 import time
+import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -68,10 +69,13 @@ def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep)
         at=clock()
         train=schedule[num]
         departure=datetime.fromisoformat(date+"T00:00:00+09:00")+timedelta(minutes=train["departure"])
-        if at>=departure or (slot=="17:20" and train["departure"]<1040):
+        if at+timedelta(minutes=4)>=departure or (slot=="17:20" and train["departure"]<1040):
             continue
-        if target(slot,at)!=date:
-            raise ValueError("schedule mismatch")
+        try:
+            if target(slot,at)!=date:
+                return "expired"
+        except ValueError:
+            return "expired"
         total=None
         try:
             total=provider(date,num,phase)
@@ -135,6 +139,21 @@ def merge(data, root):
     return data
 
 
+def public_capacity(date, number, phase):
+    try:
+        result=subprocess.run(["node","seat.mjs",date,str(number)],capture_output=True,timeout=70,
+                              env={**os.environ,"OBSERVE_AUTHORIZED":"1"})
+    except subprocess.TimeoutExpired:
+        raise TimeoutError from None
+    if result.returncode==43:
+        raise PermissionError
+    if result.returncode==42:
+        raise TimeoutError
+    if result.returncode or result.stdout.strip() not in (b"50",b"64"):
+        raise ValueError("unexpected ticketless layout")
+    return int(result.stdout)
+
+
 def run():
     cron=os.getenv("CRON","")
     slot=SLOTS.get(cron)
@@ -153,20 +172,21 @@ def run():
             if events:
                 write(ROOT/"statistics"/(date+".json"),aggregate(events))
         else:
-            # No remote endpoint. An approved provider may supply capacity totals by phase.
+            # Ticketless access requires explicit opt-in.
             status=ROOT/"status.json"
             if status.exists() and json.loads(status.read_text())["state"]=="restricted":
                 raise SystemExit("Paused after restriction")
             feed=ROOT/"imports"/(date+("-night.json" if slot=="21:20" else "-day.json"))
-            if not feed.exists():
+            live=os.getenv("SEAT_PROVIDER")=="ticketless"
+            if not live and not feed.exists():
                 raise SystemExit("No approved aggregate feed")
-            values=json.loads(feed.read_text())
+            values={} if live else json.loads(feed.read_text())
             def lookup(_,number,phase):
                 if str(number) not in values:
                     raise TimeoutError
                 return values[str(number)]
             before=len(events)
-            state=collect(date,slot,trains(data,date),events,lookup)
+            state=collect(date,slot,trains(data,date),events,public_capacity if live else lookup)
             write(path,events)
             if len(events)>before:
                 write(status,dict(date=date,slot=slot,state=state,count=len(events)))

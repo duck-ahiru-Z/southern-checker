@@ -105,3 +105,14 @@ def test_pipeline(monkeypatch,tmp_path):
     observe.run()
     assert json.loads(result.read_bytes())["statistics"][DATE]["matches"]==1
     assert len(json.loads((observe.ROOT/"daily"/(DATE+".json")).read_bytes()))==1
+
+
+def test_ticketless_exit_codes(monkeypatch):
+    import observe
+    from types import SimpleNamespace
+    for code, error in [(43,PermissionError),(42,TimeoutError),(41,ValueError)]:
+        monkeypatch.setattr(observe.subprocess,"run",lambda *a,**kw:SimpleNamespace(returncode=code))
+        with pytest.raises(error):
+            observe.public_capacity(DATE,1,"day")
+    monkeypatch.setattr(observe.subprocess,"run",lambda *a,**kw:SimpleNamespace(returncode=0,stdout=b"50\n"))
+    assert observe.public_capacity(DATE,1,"day")==50
