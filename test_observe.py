@@ -1,0 +1,107 @@
+from datetime import datetime,timedelta
+import json
+from pathlib import Path
+import pytest
+from observe import JST, SLOTS, collect, target, aggregate, write
+
+
+class Clock:
+    def __init__(self,s):
+        self.at=datetime.fromisoformat(s).replace(tzinfo=JST)
+
+    def __call__(self):
+        return self.at
+
+    def wait(self,seconds):
+        assert seconds>=0
+        self.at+=timedelta(seconds=seconds)
+
+
+DATE="2027-01-01"
+TRAINS={i:dict(direction="down" if i%2 else "up",kind="holiday",p=i==1,departure=1200)
+        for i in range(1,69)}
+
+
+def test_slots_and_delay():
+    assert len(SLOTS)==6
+    assert target("21:20",Clock("2027-01-01T00:05")())==DATE
+    assert target("01:30",Clock("2027-01-02T02:00")())==DATE
+    with pytest.raises(ValueError):
+        target("04:10",Clock("2027-01-01T08:20")())
+
+
+@pytest.mark.parametrize("kind",["weekday","holiday"])
+def test_two_rounds(kind):
+    events=[]
+    trains={n:dict(v,kind=kind) for n,v in TRAINS.items()}
+    for slot,stamp,value in [("21:20","2026-12-31T21:20",50),("04:10","2027-01-01T04:10",64)]:
+        clock=Clock(stamp)
+        assert collect(DATE,slot,trains,events,lambda *_:value,clock,clock.wait)=="complete"
+        collect(DATE,slot,trains,events,lambda *_:pytest.fail(),clock,clock.wait)
+    assert len(events)==136
+    assert all(datetime.fromisoformat(b["checked"])-datetime.fromisoformat(a["checked"])>=timedelta(seconds=30) for a,b in zip(events,events[1:]))
+    assert events[0]["total"]==50 and events[-1]["changed"]
+    assert aggregate(events)==dict(attempts=136,success=136,trains=68,changes=68,pairs=68,marked=2,matches=1,estimatedPremium=0)
+
+
+def test_retry():
+    clock=Clock("2027-01-01T08:20")
+    events=[]
+    def fail(*args):
+        raise TimeoutError
+    for _ in range(2):
+        collect(DATE,"08:20",{1:TRAINS[1]},events,fail,clock,clock.wait)
+    assert len(events)==2
+    assert clock().minute==25
+
+
+@pytest.mark.parametrize("exc,count",[(TimeoutError,3),(PermissionError,1)])
+def test_halt(exc,count):
+    clock=Clock("2027-01-01T12:20")
+    events=[]
+    def fail(*args):
+        raise exc
+    collect(DATE,"12:20",TRAINS,events,fail,clock,clock.wait)
+    assert len(events)==count
+
+
+def test_invalid_and_persistence(tmp_path):
+    clock=Clock("2027-01-01T17:20")
+    events=[]
+    trains={1:TRAINS[1],2:dict(TRAINS[2],departure=1000)}
+    collect(DATE,"17:20",trains,events,lambda *_:50,clock,clock.wait)
+    assert len(events)==1
+    path=tmp_path/"daily"/(DATE+".json")
+    write(path,events)
+    before=path.stat().st_mtime_ns
+    write(path,events)
+    assert before==path.stat().st_mtime_ns
+    with pytest.raises(ValueError):
+        collect(DATE,"17:20",TRAINS,events,lambda *_:49,clock,clock.wait)
+    assert len(json.loads(path.read_text()))==1
+
+
+def test_pipeline(monkeypatch,tmp_path):
+    import observe
+    monkeypatch.chdir(tmp_path)
+    local=Clock("2027-01-01T04:12")
+    monkeypatch.setattr(observe,"now",local)
+    monkeypatch.setenv("CRON","10 19 * * *")
+    row=dict(number=1,p=True,times=[1200])
+    data=dict(checked=local().isoformat(),calendar={str(local().date()+timedelta(i)):"holiday" for i in range(31)},
+              table={"up":{"holiday":[]},"down":{"holiday":[row]}})
+    write(observe.ROOT/"timetable.json",data)
+    write(observe.ROOT/"imports"/(DATE+"-day.json"),{"1":50})
+    real=observe.collect
+    monkeypatch.setattr(observe,"collect",lambda *args:real(*args,clock=local,sleep=local.wait))
+    observe.run()
+    result=Path("data.json")
+    previous=result.read_bytes()
+    observe.run()
+    assert result.read_bytes()==previous
+    assert json.loads(previous)["records"][DATE+"/1"][0]["model"]==12000
+    monkeypatch.setenv("CRON","30 16 * * *")
+    local.at=Clock("2027-01-02T01:31")()
+    observe.run()
+    assert json.loads(result.read_bytes())["statistics"][DATE]["matches"]==1
+    assert len(json.loads((observe.ROOT/"daily"/(DATE+".json")).read_bytes()))==1

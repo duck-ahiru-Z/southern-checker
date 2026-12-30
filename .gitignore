@@ -13,3 +13,5 @@ data.json
 .cache/
 test-results/
 .env*
+store/
+changes.tar

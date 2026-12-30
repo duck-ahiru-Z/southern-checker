@@ -2,22 +2,43 @@ name: Southern Checker
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
   schedule:
+    - cron: '10 19 * * *'
+    - cron: '20 23 * * *'
+    - cron: '20 3 * * *'
+    - cron: '20 8 * * *'
+    - cron: '20 12 * * *'
+    - cron: '30 16 * * *'
     - cron: '21 19 * * 3'
 permissions:
   contents: read
 concurrency:
-  group: southern-checker
+  group: southern-checker-${{ github.event.pull_request.number || 'production' }}
   cancel-in-progress: false
 jobs:
   check:
-    if: github.event_name != 'schedule' || vars.PDF_WEEKLY == 'true'
+    if: >-
+      github.event_name != 'schedule' ||
+      (github.event.schedule == '21 19 * * 3' && vars.PDF_WEEKLY == 'true') ||
+      (github.event.schedule != '21 19 * * 3' && vars.OBSERVE_ENABLED == 'true' && vars.DATA_READY == 'true')
+    outputs:
+      save: ${{ steps.prepare.outputs.save }}
+      publish: ${{ steps.prepare.outputs.publish }}
+      base: ${{ steps.prepare.outputs.base }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v5
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        if: github.ref == 'refs/heads/main' && vars.DATA_READY == 'true'
+        with:
+          ref: data
+          path: store
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
@@ -27,21 +48,73 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install -r requirements.txt
-      - run: python -m pytest test_update.py -q
-      - run: python update.py
+      - run: python -m pytest test_update.py test_observe.py -q
+      - id: prepare
+        env:
+          CRON: ${{ github.event.schedule }}
+          PAGES: ${{ vars.PAGES_READY }}
+        run: |
+          if [ -d store/.git ]; then
+            echo "base=$(git -C store rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            python observe.py
+            if [ -n "$(git -C store status --porcelain)" ]; then
+              echo "save=true" >> "$GITHUB_OUTPUT"
+              git -C store ls-files -mo --exclude-standard -z | tar -C store --null -T - -cf changes.tar
+            fi
+          else
+            python update.py
+          fi
+          if [ "$PAGES" = true ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
       - run: npm ci
       - run: npm run lint && npm test && npm run build
       - if: github.event_name != 'schedule'
         run: |
           npx playwright install --with-deps chromium
           npm run e2e
-      - if: vars.PAGES_READY == 'true' && github.ref == 'refs/heads/main'
+      - if: steps.prepare.outputs.save == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: data-changes
+          path: changes.tar
+          retention-days: 1
+      - if: steps.prepare.outputs.publish == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
-  deploy:
-    if: vars.PAGES_READY == 'true' && github.ref == 'refs/heads/main'
+  save:
     needs: check
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.save == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: data
+          path: store
+      - uses: actions/download-artifact@v4
+        with:
+          name: data-changes
+      - working-directory: store
+        env:
+          BASE: ${{ needs.check.outputs.base }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE"
+          tar -xf ../changes.tar
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add --all
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update Southern observations"
+            git push origin HEAD:data
+          fi
+  deploy:
+    if: >-
+      always() && !cancelled() && needs.check.result == 'success' && needs.check.outputs.publish == 'true' &&
+      (needs.save.result == 'success' || needs.check.outputs.save != 'true')
+    needs: [check, save]
     permissions:
       pages: write
       id-token: write

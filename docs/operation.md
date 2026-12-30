@@ -13,10 +13,20 @@ main への push または Actions の Run workflow で検証する。PDF変更�
 README の準備後に実行する。
 
 ```sh
-python -m pytest test_update.py
+python -m pytest test_update.py test_observe.py
 npm run lint
 npm test
 npm run build
 npx playwright install chromium
 npm run e2e
 ```
+
+## データブランチと巡回
+
+既定では更新・公開とも停止。PR は読み取り専用で、main マージ後のみ保存できる。公開リポジトリの data ブランチも公開されるため、再配布許可と入力内容を事前に確認する。
+
+1. DATA_READY=true で Run workflow を一度実行し data/timetable.json（data ブランチ直下）を初期化する。PDF_WEEKLY は週次確認用。
+2. [非会員規約](https://www.club-nankai.jp/traffic/ticketless/onetime/kiyaku.html) では継続収集・再配布の許諾を確認できていない。チケットレスへの接続処理は含まない。許諾済みの集計値を供給できる場合のみ OBSERVE_ENABLED=true を設定する。停止は false に戻し、実行中のジョブをキャンセルする。
+3. 日本時間の前夜21時20分と当日4時10分に各全列車、8時20分・12時20分・17時20分に未取得の出発前列車、翌1時30分に日別集計を処理する。GitHub の遅延に備えて指定枠から日付を逆算する。3時間以上遅れた枠は中止する。実行時刻や欠落した枠の復旧は保証されない。
+4. アクセス制限に相当するエラーが出た場合、status.json に restricted を保存する。原因を解消してから管理者が解除する。3連続失敗はその回を停止する。同一運行日・号数・前夜／当日区分で最大2回、間隔5分以上。全列車を直列に処理すると約34分かかる。
+5. 本番ビルドと検証が成功したら変更分のみ bot が data に保存する。競合や保存失敗時はデプロイしない。PAGES_READY はサイト公開の承認後に限る。

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build --base=/southern-checker/",
     "lint": "biome lint src --diagnostic-level=error",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "postbuild": "node release.mjs"
   },
   "type": "module",
   "dependencies": {
