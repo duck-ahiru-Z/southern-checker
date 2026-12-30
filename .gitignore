@@ -1,0 +1,15 @@
+node_modules/
+.venv/
+.deps/
+*.pdf
+*.gif
+*.png
+official.html
+*.tmp
+__pycache__/
+.pytest_cache/
+dist/
+data.json
+.cache/
+test-results/
+.env*
