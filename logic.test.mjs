@@ -13,6 +13,7 @@ import {
 } from "./src/logic.ts";
 import data from "./data.json" with { type: "json" };
 const now = Date.parse(checked);
+(await import("./src/logic.ts")).install({ ...data, records: {} });
 for (const kind of ["weekday", "holiday"])
 	test(kind + " 全区間", () => {
 		const d = Object.keys(calendar).find((k) => calendar[k] === kind);
@@ -67,4 +68,17 @@ test("statistics do not mix estimates and actuals", async () => {
 	const g = summary(input, now);
 	assert.deepEqual(g["実車確認"]["全体"], { count: 1, p: 0, total: 68 });
 	assert.equal(g["情報源別（推定を含む）"]["座席表から推定"].p, 1);
+});
+test("later seat replaces previous phase, broken update rejected", async () => {
+	const { install, records } = await import("./src/logic.ts");
+	const first = {
+		source: "seat",
+		checked: new Date(now - 300000).toISOString(),
+		model: 12000,
+	};
+	const last = { source: "seat", checked, model: 10000 };
+	assert.equal(classify(false, [first, last], now).model, 10000);
+	assert.equal(classify(true, [first, last], now).source, "conflict");
+	assert.throws(() => install({ ...data, records: { broken: [null] } }));
+	assert.equal((await import("./src/logic.ts")).records, records);
 });

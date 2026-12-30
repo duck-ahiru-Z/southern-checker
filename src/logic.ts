@@ -1,4 +1,61 @@
-import data from "../data.json" with { type: "json" };
+import initial from "../data.json" with { type: "json" };
+let data = initial;
+export const snapshot = initial;
+type Counts = {
+	attempts: number;
+	success: number;
+	changes: number;
+	pairs: number;
+	marked: number;
+	matches: number;
+	trains: number;
+	estimatedPremium: number;
+};
+export function statistics() {
+	return (
+		(data as typeof initial & { statistics?: Record<string, Counts> })
+			.statistics ?? {}
+	);
+}
+export function install(next: typeof initial) {
+	if (
+		!Number.isFinite(Date.parse(next.checked)) ||
+		Date.parse(next.checked) < Date.parse(checked) ||
+		!next.calendar ||
+		!next.records ||
+		!Object.keys(next.calendar).length
+	)
+		throw Error();
+	for (const dir of ["up", "down"] as const)
+		for (const kind of ["weekday", "holiday"] as const) {
+			const rows = next.table[dir][kind];
+			if (
+				rows.length !== 34 ||
+				rows.some(
+					(r, i) =>
+						r.number !== 2 * i + (dir === "up" ? 2 : 1) ||
+						r.times.length !== 12 ||
+						typeof r.p !== "boolean",
+				)
+			)
+				throw Error();
+		}
+	for (const items of Object.values(next.records) as Evidence[][])
+		if (
+			!Array.isArray(items) ||
+			items.some(
+				(x) =>
+					!x ||
+					![12000, 10000].includes(x.model) ||
+					!Number.isFinite(Date.parse(x.checked)),
+			)
+		)
+			throw Error();
+	data = next;
+	records = next.records;
+	calendar = next.calendar;
+	checked = next.checked;
+}
 export const title = "南海電気鉄道特急サザン判定システム";
 export const stations =
 	"なんば 新今宮 天下茶屋 堺 岸和田 泉佐野 尾崎 みさき公園 和歌山大学前 和歌山市 和歌山港".split(
@@ -18,9 +75,9 @@ export type Evidence = {
 	model: number;
 	checked: string;
 };
-export const records = data.records as Record<string, Evidence[]>;
-export const calendar = data.calendar as Record<string, string>;
-export const checked = data.checked;
+export let records = data.records as Record<string, Evidence[]>;
+export let calendar = data.calendar as Record<string, string>;
+export let checked = data.checked;
 export const day = (ms: number) =>
 	new Date(ms + 32400000).toISOString().slice(0, 10);
 export const start = (d: string) => Date.parse(d + "T00:00:00+09:00");
@@ -42,6 +99,14 @@ export function classify(p: boolean, items: Evidence[], now: number): Evidence {
 			Date.parse(x.checked) <= now &&
 			(x.source === "actual" || now - Date.parse(x.checked) < 86400000),
 	);
+	const latest = evidence
+		.filter((x) => x.source === "seat")
+		.map((x) => x.checked)
+		.sort()
+		.at(-1);
+	for (let i = evidence.length - 1; i >= 0; i--)
+		if (evidence[i].source === "seat" && evidence[i].checked !== latest)
+			evidence.splice(i, 1);
 	if (p) evidence.push({ source: "plan", model: 12000, checked });
 	if (new Set(evidence.map((x) => x.model)).size > 1)
 		return { model: 0, source: "conflict", checked: "" };
@@ -94,6 +159,9 @@ export function summary(items: Record<string, Evidence[]>, now: number) {
 	const groups: Record<string, Bucket> = {
 		実車確認: {},
 		"情報源別（推定を含む）": {},
+		"座席推定・曜日別": {},
+		"座席推定・時間帯別": {},
+		"座席推定・列車番号別": {},
 		列車番号別: {},
 		曜日別: {},
 		時間帯別: {},
@@ -131,11 +199,30 @@ export function summary(items: Record<string, Evidence[]>, now: number) {
 				actual,
 			);
 			count("列車番号別", r.number + "号", actual);
+			const latest = observations
+				.filter((x) => x.source === "seat")
+				.sort((a, b) => b.checked.localeCompare(a.checked))[0];
+			const seats = latest ? [latest.model] : [];
+			count(
+				"座席推定・曜日別",
+				"日月火水木金土"[new Date(d).getUTCDay()] + "曜日",
+				seats,
+			);
+			count(
+				"座席推定・時間帯別",
+				Math.floor((r.times.find((v) => v !== null) ?? 0) / 60) + "時台",
+				seats,
+			);
+			count("座席推定・列車番号別", r.number + "号", seats);
 			for (const source of ["actual", "seat", "operation", "forecast"] as const)
 				count(
 					"情報源別（推定を含む）",
 					sources[source],
-					observations.filter((x) => x.source === source).map((x) => x.model),
+					source === "seat"
+						? seats
+						: observations
+								.filter((x) => x.source === source)
+								.map((x) => x.model),
 				);
 		}
 	}

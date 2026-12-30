@@ -16,7 +16,6 @@ import {
 import "@fontsource/roboto-condensed/latin-700.css";
 import "./style.css";
 import {
-	summary,
 	title,
 	stations as S,
 	sources,
@@ -29,10 +28,12 @@ import {
 	trips,
 	next,
 	checked,
-	records,
 	type Trip,
 } from "./logic.ts";
 
+import { History, CalendarGrid, Favorites } from "./views";
+import { watch } from "./watch";
+import "./pages.css";
 document.title = title;
 const ticket = (
 	<a
@@ -91,6 +92,13 @@ function App() {
 	const [fixed, date] = useState("");
 	const [manual, at] = useState<number | null>(null);
 	const [page, open] = useState("");
+	const [wide, setWide] = useState(() => window.innerWidth >= 900);
+	useEffect(() => {
+		const change = () => setWide(window.innerWidth >= 900);
+		window.addEventListener("resize", change);
+		return () => window.removeEventListener("resize", change);
+	}, []);
+	useEffect(() => watch(() => tick(Date.now())), []);
 	const [detail, select] = useState<Trip>();
 	useEffect(() => {
 		const refresh = () => tick(Date.now());
@@ -286,34 +294,42 @@ function App() {
 			</div>
 		</header>
 	);
+	let popup: React.ReactNode;
 	if (page) {
-		const t = detail,
+		const t =
+				rows.find((x) => x.date === detail?.date && x.num === detail?.num) ??
+				detail,
 			from = page === "乗車駅を選択";
-		return (
-			<>
-				{header}
-				<article>
-					<h2>
-						<button type="button" onClick={() => go()}>
-							<ChevronLeft />
-							戻る
-						</button>
-						{page}
-					</h2>
-					{page === "メニュー" ? (
-						<>
-							<h3>列車を調べる</h3>
-							{menu.slice(0, 4).map(link)}
-							<h3>設定・ご案内</h3>
-							{menu.slice(4).map(link)}
-							<h3>南海電鉄公式サイト</h3>
-							{ticket}
-						</>
-					) : page.endsWith("駅を選択") ? (
-						<>
-							<h3>
-								{from ? "降車駅" : "乗車駅"}　{S[from ? b : a]}
-							</h3>
+		const panel = (
+			<article data-page={page}>
+				<h2>
+					<button type="button" onClick={() => go()}>
+						<ChevronLeft />
+						戻る
+					</button>
+					{page}
+				</h2>
+				{page === "メニュー" ? (
+					<>
+						<div className="split">
+							<section>
+								<h3>列車を調べる</h3>
+								{menu.slice(0, 4).map(link)}
+							</section>
+							<section>
+								<h3>設定・ご案内</h3>
+								{menu.slice(4).map(link)}
+							</section>
+						</div>
+						<h3>南海電鉄公式サイト</h3>
+						{ticket}
+					</>
+				) : page.endsWith("駅を選択") ? (
+					<>
+						<h3>
+							{from ? "降車駅" : "乗車駅"}　{S[from ? b : a]}
+						</h3>
+						<div className="stations">
 							{S.map((s, i) => (
 								<button
 									type="button"
@@ -332,19 +348,23 @@ function App() {
 									<ChevronRight />
 								</button>
 							))}
-						</>
-					) : page === "日付を選択" ? (
-						<>
-							<h3>乗車日（日本時間）</h3>
-							<button
-								type="button"
-								className="line"
-								onClick={() => choose(today)}
-							>
-								今日に戻る
-								<ChevronRight />
-							</button>
-							{Object.keys(calendar)
+						</div>
+					</>
+				) : page === "日付を選択" ? (
+					<>
+						<h3>乗車日（日本時間）</h3>
+						<button
+							type="button"
+							className="line"
+							onClick={() => choose(today)}
+						>
+							今日に戻る
+							<ChevronRight />
+						</button>
+						{wide ? (
+							<CalendarGrid today={today} selected={d} choose={choose} />
+						) : (
+							Object.keys(calendar)
 								.filter((v) => v >= offset(today, -1))
 								.map((v) => (
 									<button
@@ -356,37 +376,37 @@ function App() {
 										{label(v)}
 										<small>{kind(v)} 〉</small>
 									</button>
-								))}
-						</>
-					) : page === "時刻を指定" ? (
-						<>
-							<h3>
-								{dateText}　{S[a]} 発
-							</h3>
-							<form
-								className="line"
-								onSubmit={(e) => {
-									e.preventDefault();
-									const [h, v] = String(
-										new FormData(e.currentTarget).get("time"),
-									)
-										.split(":")
-										.map(Number);
-									at(h * 60 + v);
-									save({ tab: 1 });
-									go();
-								}}
-							>
-								<input
-									required
-									type="time"
-									name="time"
-									aria-label="発車時刻"
-									defaultValue={time(m % 1440)}
-								/>
-								<button type="submit">指定する 〉</button>
-							</form>
-							{back}
+								))
+						)}
+					</>
+				) : page === "時刻を指定" ? (
+					<>
+						<h3>
+							{dateText}　{S[a]} 発
+						</h3>
+						<form
+							className="line"
+							onSubmit={(e) => {
+								e.preventDefault();
+								const [h, v] = String(new FormData(e.currentTarget).get("time"))
+									.split(":")
+									.map(Number);
+								at(h * 60 + v);
+								save({ tab: 1 });
+								go();
+							}}
+						>
+							<input
+								required
+								type="time"
+								name="time"
+								aria-label="発車時刻"
+								defaultValue={time(m % 1440)}
+							/>
+							<button type="submit">指定する 〉</button>
+						</form>
+						{back}
+						<div className="timeslots">
 							{rows.map((r) => (
 								<button
 									type="button"
@@ -401,148 +421,168 @@ function App() {
 									{time(r.dep)} 発 <small>サザン{r.num}号 〉</small>
 								</button>
 							))}
-						</>
-					) : page === menu[0] ? (
+						</div>
+					</>
+				) : page === menu[0] ? (
+					<Favorites
+						fav={fav}
+						save={(fav) => save({ fav })}
+						applyRoute={(a, b) => {
+							save({ a, b });
+							go();
+						}}
+					/>
+				) : page === menu[4] ? (
+					<>
+						<div className="split settingsPanel">
+							<section>
+								<h3>設定・ご案内</h3>
+								{link(menu[0])}
+								{link(menu[5])}
+							</section>
+							<section>
+								<h3>時刻表の初期表示</h3>
+								{filters}
+								<label className="line">
+									発車済みの列車を薄く表示
+									<input
+										type="checkbox"
+										checked={dim}
+										onChange={() => save({ dim: !dim })}
+									/>
+								</label>
+							</section>
+						</div>
+					</>
+				) : page === menu[2] ? (
+					<>
+						<div className="split models">
+							<section>
+								<h3>{P}12000系・サザン・プレミアム</h3>
+								<p>指定席1号車は50席。青とオレンジの曲線が目印です。</p>
+							</section>
+							<section>
+								<h3>
+									<i />
+									10000系・通常サザン
+								</h3>
+								<p>指定席1号車は64席です。</p>
+							</section>
+						</div>
+						<h3>座席表での見分け方</h3>
+						<p>
+							予約済みを含む1号車の全座席番号を確認します。空席数では判定できません。車両変更の可能性があります。
+						</p>
+						{ticket}
+					</>
+				) : page === menu[5] ? (
+					<>
+						<p>
+							{title}{" "}
+							は個人運営の非公式サービスです。遅延や臨時変更には対応していません。中間駅の着時刻は掲載の発時刻を目安にしています。
+						</p>
+						<p>
+							公式PDF確認　{stamp(checked)} JST
+							<br />
+							土休日のP印は運行予定です。P印のない列車の車両は未確認です。区間と設定はこの端末に保存します。
+						</p>
+						<a
+							className="line"
+							href="https://www.nankai.co.jp/traffic/express/sazan.html"
+						>
+							南海電鉄 特急サザン・時刻表
+							<ExternalLink />
+						</a>
+						<a
+							className="line"
+							href="https://www.nankai.co.jp/traffic/info/southern12000.html"
+						>
+							サザン・プレミアム
+							<ExternalLink />
+						</a>
+						{ticket}
+					</>
+				) : page === menu[1] || page === menu[3] ? (
+					<>
+						<History stats={page === menu[3]} today={today} now={now} />
+						{link(page === menu[1] ? menu[3] : menu[1])}
+					</>
+				) : (
+					t && (
 						<>
-							{!fav.length && <p>登録した区間はありません。</p>}
-							{fav.map((k) => {
-								const [x, y] = k.split("-").map(Number);
-								return (
-									<div className="line" key={k}>
-										<button
-											type="button"
-											onClick={() => {
-												save({ a: x, b: y });
-												go();
-											}}
-										>
-											{S[x]} → {S[y]}
-										</button>
-										<button
-											type="button"
-											onClick={() => save({ fav: fav.filter((f) => f !== k) })}
-										>
-											削除
-										</button>
+							<div className="split train">
+								<section>
+									<h3>{label(t.date)} 運行分</h3>
+									<div className="line navy">
+										サザン{t.num}号 <span>{S[t.end]}行き</span>
 									</div>
-								);
-							})}
+									<div className="line">
+										{S[a]}
+										<b>{time(t.dep)} 発</b>
+									</div>
+									<div className="line">
+										{S[b]}
+										<b>
+											{time(t.arr)} 着{t.approx ? "（目安）" : ""}
+										</b>
+									</div>
+									<div className="line">
+										所要時間<span>{t.arr - t.dep}分</span>
+									</div>
+								</section>
+								<section>
+									<h3>指定席の車両</h3>
+									<div className="line">
+										車両形式
+										<span>
+											{t.model ? t.model + "系・" : ""}
+											{vehicle(t)}
+										</span>
+									</div>
+									<div className="line">
+										判定根拠<span>{sources[t.source]}</span>
+									</div>
+									<div className="line">
+										最終確認<span>{stamp(t.checked)}</span>
+									</div>
+									<p>
+										車両は変更される場合があります。ご予約の際は公式の座席表をご確認ください。
+									</p>
+									{ticket}
+									{link(menu[2])}
+								</section>
+							</div>
 						</>
-					) : page === menu[4] ? (
-						<>
-							<h3>時刻表の初期表示</h3>
-							{filters}
-							<label className="line">
-								発車済みの列車を薄く表示
-								<input
-									type="checkbox"
-									checked={dim}
-									onChange={() => save({ dim: !dim })}
-								/>
-							</label>
-							{link(menu[0])}
-							{link(menu[5])}
-						</>
-					) : page === menu[2] ? (
-						<>
-							<h3>{P}12000系・サザン・プレミアム</h3>
-							<p>指定席1号車は50席。青とオレンジの曲線が目印です。</p>
-							<h3>
-								<i />
-								10000系・通常サザン
-							</h3>
-							<p>指定席1号車は64席です。</p>
-							<h3>座席表での見分け方</h3>
-							<p>
-								予約済みを含む1号車の全座席番号を確認します。空席数では判定できません。車両変更の可能性があります。
-							</p>
-							{ticket}
-						</>
-					) : page === menu[5] ? (
-						<>
-							<p>
-								{title}{" "}
-								は個人運営の非公式サービスです。遅延や臨時変更には対応していません。中間駅の着時刻は掲載の発時刻を目安にしています。
-							</p>
-							<p>
-								公式PDF確認　{stamp(checked)} JST
-								<br />
-								土休日のP印は運行予定です。P印のない列車の車両は未確認です。区間と設定はこの端末に保存します。
-							</p>
-							<a
-								className="line"
-								href="https://www.nankai.co.jp/traffic/express/sazan.html"
-							>
-								南海電鉄 特急サザン・時刻表
-								<ExternalLink />
-							</a>
-							<a
-								className="line"
-								href="https://www.nankai.co.jp/traffic/info/southern12000.html"
-							>
-								サザン・プレミアム
-								<ExternalLink />
-							</a>
-							{ticket}
-						</>
-					) : page === menu[1] || page === menu[3] ? (
-						<>
-							<History stats={page === menu[3]} today={today} now={now} />
-							{link(page === menu[1] ? menu[3] : menu[1])}
-						</>
-					) : (
-						t && (
-							<>
-								<h3>{label(t.date)} 運行分</h3>
-								<div className="line navy">
-									サザン{t.num}号 <span>{S[t.end]}行き</span>
-								</div>
-								<div className="line">
-									{S[a]}
-									<b>{time(t.dep)} 発</b>
-								</div>
-								<div className="line">
-									{S[b]}
-									<b>
-										{time(t.arr)} 着{t.approx ? "（目安）" : ""}
-									</b>
-								</div>
-								<div className="line">
-									所要時間<span>{t.arr - t.dep}分</span>
-								</div>
-								<h3>指定席の車両</h3>
-								<div className="line">
-									車両形式
-									<span>
-										{t.model ? t.model + "系・" : ""}
-										{vehicle(t)}
-									</span>
-								</div>
-								<div className="line">
-									判定根拠<span>{sources[t.source]}</span>
-								</div>
-								<div className="line">
-									最終確認<span>{stamp(t.checked)}</span>
-								</div>
-								<p>
-									車両は変更される場合があります。ご予約の際は公式の座席表をご確認ください。
-								</p>
-								{ticket}
-								{link(menu[2])}
-							</>
-						)
-					)}
-					<button type="button" className="home" onClick={() => go()}>
-						発車案内に戻る
-					</button>
-				</article>
-			</>
+					)
+				)}
+				<button type="button" className="home" onClick={() => go()}>
+					発車案内に戻る
+				</button>
+			</article>
+		);
+		if (!wide || page !== "時刻を指定")
+			return (
+				<>
+					{header}
+					{panel}
+				</>
+			);
+		popup = (
+			<dialog
+				ref={(node) => {
+					if (node && !node.open) node.showModal();
+				}}
+				onCancel={() => go()}
+			>
+				{panel}
+			</dialog>
 		);
 	}
 	return (
 		<>
 			{header}
 			<main>
+				{popup}
 				<section className="controls">
 					<div className="route">
 						{route(true)}
@@ -709,65 +749,6 @@ function App() {
 					</button>
 				</footer>
 			</main>
-		</>
-	);
-}
-function History({
-	stats,
-	today,
-	now,
-}: {
-	stats: boolean;
-	today: string;
-	now: number;
-}) {
-	const entries = Object.entries(records).filter(
-		([k]) => k.slice(0, 10) <= today,
-	);
-	if (!entries.length)
-		return <p>データ蓄積中です。公式運行予定は実績に含めません。</p>;
-	if (!stats)
-		return (
-			<>
-				{entries.reverse().map(([k, v]) => (
-					<p key={k}>
-						{k}号　
-						{v
-							.map(
-								(x) =>
-									sources[x.source] +
-									x.model +
-									"系（" +
-									stamp(x.checked) +
-									"）",
-							)
-							.join(" ／ ")}
-					</p>
-				))}
-			</>
-		);
-	const groups = summary(records, now);
-	return (
-		<>
-			<p>
-				実車確認のある列車のみで割合を計算します。取得率の分母は記録のある日の全列車です。時間帯は始発駅基準です。
-			</p>
-			{Object.entries(groups).map(([k, g]) => (
-				<Fragment key={k}>
-					<h3>{k}</h3>
-					{Object.entries(g).map(([name, v]) => (
-						<p key={name}>
-							{name}　{v.count}件　
-							{v.count
-								? "プレミアム " + Math.round((100 * v.p) / v.count) + "%"
-								: "蓄積中"}{" "}
-							{v.total
-								? "／ 取得率 " + Math.round((100 * v.count) / v.total) + "%"
-								: ""}
-						</p>
-					))}
-				</Fragment>
-			))}
 		</>
 	);
 }
