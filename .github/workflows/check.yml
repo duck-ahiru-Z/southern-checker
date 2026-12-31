@@ -69,7 +69,14 @@ jobs:
             python observe.py --saved-only
           elif [ -d store/.git ]; then
             echo "base=$(git -C store rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-            python observe.py
+            python observe.py || {
+              code=$?
+              if [ "$code" -eq 20 ]; then
+                echo "expired=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              exit "$code"
+            }
             if [ -n "$(git -C store status --porcelain)" ]; then
               echo "save=true" >> "$GITHUB_OUTPUT"
               git -C store ls-files -mo --exclude-standard -z | tar -C store --null -T - -cf changes.tar
@@ -105,7 +112,8 @@ jobs:
           writeFileSync('.cache/typecheck/data.json', JSON.stringify(data))
           JS
           node_modules/.bin/tsc -p .cache/typecheck --noEmit
-      - run: npm run lint && npm test && npm run build
+      - if: steps.prepare.outputs.expired != 'true'
+        run: npm run lint && npm test && npm run build
       - if: github.event_name != 'schedule'
         run: |
           npx playwright install --with-deps chromium

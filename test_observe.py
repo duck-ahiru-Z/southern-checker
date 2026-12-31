@@ -30,6 +30,20 @@ def test_slots_and_delay():
         target("04:10",Clock("2027-01-01T08:20")())
 
 
+def test_expired_schedule_skips_before_io(tmp_path,monkeypatch):
+    import observe
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CRON","20 3 * * *")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY","summary.md")
+    monkeypatch.setattr(observe,"now",Clock("2026-12-31T20:16:43"))
+    assert observe.run()=="expired"
+    assert "12:20 JST" in Path("summary.md").read_text(encoding="utf8")
+    assert not Path("data.json").exists() and not observe.ROOT.exists()
+    assert target("12:20",Clock("2026-12-31T15:19:59")())=="2026-12-31"
+    with pytest.raises(observe.ExpiredSchedule):
+        target("12:20",Clock("2026-12-31T15:20:00")())
+
+
 @pytest.mark.parametrize("kind",["weekday","holiday"])
 def test_two_rounds(kind):
     events=[]
