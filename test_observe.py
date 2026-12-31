@@ -265,3 +265,58 @@ def test_only_safe_diagnostic_from_stderr(monkeypatch,capsys):
         observe.public_capacity(DATE,1,"night")
     out=capsys.readouterr().out
     assert "results timeout" in out and "private" not in out
+
+
+def test_browser_session_reuses_worker_and_checks_identity(tmp_path,monkeypatch):
+    from observe import BrowserSession
+    monkeypatch.chdir(tmp_path)
+    Path("seat.mjs").write_text("""
+import {createInterface} from "node:readline";
+let index=0;
+for await(const line of createInterface({input:process.stdin})){
+ const row=JSON.parse(line);
+ const code=[0,42,0,43][index++];
+ if(row.number==="5") row.number="1";
+ console.log(JSON.stringify({...row,code,total:index===1?50:64}));
+}
+""",encoding="utf8")
+    with BrowserSession() as browser:
+        assert browser(DATE,1,"night")==50
+        proc=browser.proc
+        with pytest.raises(TimeoutError):
+            browser(DATE,2,"night")
+        assert browser(DATE,3,"night")==64
+        assert browser.proc is proc
+        with pytest.raises(PermissionError):
+            browser(DATE,4,"night")
+    assert proc.poll() is not None
+    with BrowserSession() as browser:
+        with pytest.raises(ConnectionError):
+            browser(DATE,5,"night")
+        assert browser.proc is None
+
+
+def test_realistic_interrupted_run_preserves_known_totals(tmp_path,monkeypatch):
+    import observe
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CRON","10 19 * * *")
+    monkeypatch.setenv("SEAT_PROVIDER","ticketless")
+    monkeypatch.setenv("GITHUB_OUTPUT","output")
+    clock=Clock(DATE+"T04:10")
+    monkeypatch.setattr(observe,"now",clock)
+    schedule=[dict(number=n,p=False,times=[1000+n]) for n in range(1,6)]
+    data=dict(checked=clock().isoformat(),calendar={str(clock().date()+timedelta(i)):"holiday" for i in range(31)},
+              table={"up":{"holiday":[]},"down":{"holiday":schedule}})
+    write(observe.ROOT/"timetable.json",data)
+    real=observe.collect
+    monkeypatch.setattr(observe,"collect",lambda *a,**kw:real(*a,clock=clock,sleep=clock.wait,**kw))
+    def provider(self,date,n,phase):
+        if n==1:
+            return 64
+        raise ConnectionError
+    monkeypatch.setattr(observe.BrowserSession,"__call__",provider)
+    observe.run()
+    assert json.loads((observe.ROOT/"status.json").read_text())["state"]=="stopped"
+    assert len(json.loads((observe.ROOT/"daily"/(DATE+".json")).read_text()))==4
+    assert list(json.loads(Path("data.json").read_text())["records"])==[DATE+"/1"]
+    assert "incomplete=true" in Path("output").read_text()
