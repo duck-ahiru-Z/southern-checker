@@ -200,3 +200,43 @@ def test_slow_full_day_without_extra_requests():
         return 50
     assert collect(DATE,"04:10",TRAINS,events,slow,clock,clock.wait)=="complete"
     assert len(events)==68 and clock().hour==5
+
+
+def test_backup_schedules(monkeypatch):
+    import observe
+    workflow=Path(".github/workflows/check.yml").read_text(encoding="utf8")
+    for cron,slot in SLOTS.items():
+        minute,rest=cron.split(" ",1)
+        for key in (cron,f"{int(minute)+7},{int(minute)+23} {rest}"):
+            assert f"cron: '{key}'" in workflow
+            monkeypatch.setenv("CRON",key)
+            assert observe.requested_slot()==slot
+
+
+def test_gate_after_midnight(tmp_path,monkeypatch):
+    import observe
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CRON","27,43 12 * * *")
+    monkeypatch.setenv("GITHUB_OUTPUT","output")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY","summary")
+    monkeypatch.setattr(observe,"now",Clock("2027-01-01T00:05"))
+    def check(expected):
+        Path("output").write_text("")
+        observe.gate()
+        assert Path("output").read_text().strip()==expected
+    path=observe.ROOT/"daily"/(DATE+".json")
+    write(path,[dict(slot="extra-tomorrow")])
+    check("live=true")
+    write(path,[dict(slot="21:20",result="failed")])
+    check("skip=true")
+    monkeypatch.setenv("CRON","20 12 * * *")
+    check("skip=true")
+    monkeypatch.setenv("CRON","")
+    monkeypatch.setenv("MANUAL_SLOT","21:20")
+    check("skip=true")
+    path.unlink()
+    monkeypatch.setattr(observe,"now",Clock("2027-01-01T00:20"))
+    check("skip=true")
+    monkeypatch.setenv("MANUAL_SLOT","bad")
+    with pytest.raises(ValueError):
+        observe.gate()

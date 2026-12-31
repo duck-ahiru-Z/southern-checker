@@ -212,9 +212,53 @@ def publish_saved():
     write(Path("data.json"),merge(data,ROOT))
 
 
-def run():
+def requested_slot():
+    manual=os.getenv("MANUAL_SLOT","")
     cron=os.getenv("CRON","")
-    slot=SLOTS.get(cron)
+    if manual:
+        if cron or manual not in SLOTS.values():
+            raise ValueError("Invalid manual slot")
+        return manual
+    for key,slot in SLOTS.items():
+        minute,rest=key.split(" ",1)
+        if cron in (key,f"{int(minute)+7},{int(minute)+23} {rest}"):
+            return slot
+    if cron and cron!="21 19 * * 3":
+        raise ValueError("Unknown schedule")
+
+
+def gate():
+    slot=requested_slot()
+    if not slot:
+        raise ValueError("Missing slot")
+    at=now()
+    try:
+        date=target(slot,at)
+    except ExpiredSchedule:
+        message=f"::warning::{slot} JST 期限外のためスキップ"
+        skip=True
+    else:
+        path=ROOT/"daily"/(date+".json")
+        if slot=="01:30":
+            skip=(ROOT/"statistics"/(date+".json")).exists()
+        else:
+            skip=path.exists() and any(e["slot"]==slot for e in json.loads(path.read_text()))
+        hh,mm=map(int,slot.split(":"))
+        delay=(at.hour*60+at.minute-hh*60-mm)%1440
+        message=f"{date} / {slot} JST / 判定時刻 {at.isoformat()} / 定刻から{delay}分 / "
+        message+="履歴あり・重複実行をスキップ" if skip else "実行"
+    print(message)
+    with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf8") as f:
+        print(message,file=f)
+    with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as f:
+        if skip:
+            print("skip=true",file=f)
+        elif slot!="01:30":
+            print("live=true",file=f)
+
+
+def run():
+    slot=requested_slot()
     timetable=ROOT/"timetable.json"
     if slot:
         at=now()
@@ -271,7 +315,9 @@ def run():
 
 
 if __name__=="__main__":
-    if sys.argv[1:]==["--saved-only"]:
+    if sys.argv[1:]==["--gate"]:
+        gate()
+    elif sys.argv[1:]==["--saved-only"]:
         publish_saved()
     else:
         if run()=="expired":
