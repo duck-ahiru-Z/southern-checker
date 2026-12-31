@@ -171,3 +171,32 @@ def test_ticketless_exit_codes(monkeypatch):
             observe.public_capacity(DATE,1,"day")
     monkeypatch.setattr(observe.subprocess,"run",lambda *a,**kw:SimpleNamespace(returncode=0,stdout=b"50\n"))
     assert observe.public_capacity(DATE,1,"day")==50
+
+
+def test_missing_departed_and_failed_are_reported(tmp_path,monkeypatch):
+    import observe
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT","output")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY","summary")
+    clock=Clock("2027-01-01T12:20")
+    schedule={n:dict(TRAINS[n],departure=600) for n in range(1,5)}
+    def row(n,phase,result):
+        return dict(number=n,phase=phase,result=result,checked=clock().isoformat())
+    events=[row(1,"night","ok"),row(2,"day","failed"),row(3,"day","failed"),
+            row(3,"day","ok"),row(4,"day","ok")]
+    state=collect(DATE,"12:20",schedule,events,lambda *_:pytest.fail(),clock,clock.wait)
+    assert state=="partial"
+    assert observe.coverage("12:20",schedule,events)==([2],[1])
+    observe.report(DATE,"12:20",schedule,events,state)
+    assert "2/4" in Path("summary").read_text(encoding="utf8")
+    assert Path("output").read_text().strip()=="incomplete=true"
+
+
+def test_slow_full_day_without_extra_requests():
+    clock=Clock("2027-01-01T04:10")
+    events=[]
+    def slow(*args):
+        clock.wait(55)
+        return 50
+    assert collect(DATE,"04:10",TRAINS,events,slow,clock,clock.wait)=="complete"
+    assert len(events)==68 and clock().hour==5
