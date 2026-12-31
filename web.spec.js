@@ -233,8 +233,8 @@ test("delayed station lists and selected train", async ({ browser }) => {
 <select name=depHh><option>14</option></select><select name=depMm><option>50</option></select>
 <button onclick="if(location.pathname!=='/stations')throw Error();setTimeout(()=>trains.add(new Option('サザン３１号　14:50発')),250)">検索</button>
 <select name=trainCode id=trains></select>
-<input type=button name=EactionSeatDisplay value="座席選択" onclick="document.querySelector('section').hidden=false">
-<section hidden><div id=seats0><table class=seats-table><tr>${Array.from({ length: 64 }, (_, i) => "<td>" + (i + 1) + "</td>").join("")}</tr></table></div>${"<table class=seats-table></table>".repeat(3)}</section>`;
+<input type=button name=EactionSeatDisplay value="座席選択" onclick="document.querySelector('section').hidden=false;setTimeout(()=>document.querySelector('section').insertAdjacentHTML('beforeend','<table class=seats-table></table>'),350)">
+<section hidden><div id=seats0><table class=seats-table><tr>${Array.from({ length: 64 }, (_, i) => "<td>" + (i + 1) + "</td>").join("")}</tr></table></div>${"<table class=seats-table></table>".repeat(2)}</section>`;
 		await ctx.route("**/*", (r) =>
 			r.request().resourceType() === "image"
 				? undefined

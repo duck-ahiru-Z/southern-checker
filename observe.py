@@ -74,6 +74,10 @@ def report(date, slot, schedule, events, state):
             print("incomplete=true",file=f)
 
 
+class LayoutError(ValueError):
+    """A train could not be validated on the public seat page."""
+
+
 def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep,
             *, checkpoint=None, budget=120*60):
     phase = "night" if slot=="21:20" else "day"
@@ -124,7 +128,7 @@ def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep,
             result="ok"
         except PermissionError:
             result="restricted"
-        except (TimeoutError, ConnectionError):
+        except (TimeoutError, ConnectionError, LayoutError):
             result="failed"
         last=clock()
         previous=next((e["total"] for e in reversed(events) if e["number"]==num and e["result"]=="ok"),None)
@@ -191,13 +195,19 @@ def public_capacity(date, number, phase):
     except subprocess.TimeoutExpired:
         print("stage: process deadline",flush=True)
         raise TimeoutError from None
-    diagnostic=getattr(result,"stderr",b"").strip()
-    if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|routeReload|routeVerify|originList|origin|destination|time|verify|searchReady|search|results|train|layout|table) (network_[A-Z_]{1,40}|timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic):
-        print("stage, reason, ms, last document, HTTP:",diagnostic.decode("ascii"),flush=True)
+    if result.returncode:
+        for diagnostic in getattr(result,"stderr",b"").splitlines():
+            if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|routeReload|routeVerify|originList|origin|destination|time|verify|searchReady|search|results|train|layout|table|trainChanged|carCount|capacity) (network_[A-Z_]{1,40}|timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic.strip()):
+                print("stage, reason, ms, last document, HTTP:",diagnostic.strip().decode("ascii"),flush=True)
+                break
+        else:
+            print("No validated stage diagnostic; process exit",result.returncode,flush=True)
     if result.returncode==43:
         raise PermissionError
     if result.returncode==42:
         raise TimeoutError
+    if result.returncode==41:
+        raise LayoutError("unexpected ticketless layout")
     if result.returncode or result.stdout.strip() not in (b"50",b"64"):
         raise ValueError("unexpected ticketless layout")
     return int(result.stdout)

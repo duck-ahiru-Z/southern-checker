@@ -240,3 +240,28 @@ def test_gate_after_midnight(tmp_path,monkeypatch):
     monkeypatch.setenv("MANUAL_SLOT","bad")
     with pytest.raises(ValueError):
         observe.gate()
+
+
+def test_bad_layout_keeps_valid_results_and_stops_after_three():
+    from observe import LayoutError
+    clock=Clock("2027-01-01T04:10")
+    events=[]
+    def provider(date,n,phase):
+        if n in (1,3):
+            return 50
+        raise LayoutError
+    assert collect(DATE,"04:10",TRAINS,events,provider,clock,clock.wait)=="stopped"
+    assert [e["number"] for e in events]==[1,2,3,4,5,6]
+    assert [e["model"] for e in events]==[12000,None,12000,None,None,None]
+    assert all(e["result"]=="failed" and e["total"] is None for e in events if not e["model"])
+
+
+def test_only_safe_diagnostic_from_stderr(monkeypatch,capsys):
+    import observe
+    from types import SimpleNamespace
+    result=SimpleNamespace(returncode=42,stderr=b"private warning\nresults timeout 40001 response 200\nprivate details")
+    monkeypatch.setattr(observe.subprocess,"run",lambda *a,**kw:result)
+    with pytest.raises(TimeoutError):
+        observe.public_capacity(DATE,1,"night")
+    out=capsys.readouterr().out
+    assert "results timeout" in out and "private" not in out

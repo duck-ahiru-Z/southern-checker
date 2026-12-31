@@ -166,20 +166,27 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 		enter("table");
 		await p.locator("table.seats-table").first().waitFor({ state: "attached" });
 		await check();
+		enter("trainChanged");
 		if ((await selected()) !== match) throw Error("changed");
 		const tables = p.locator("table.seats-table");
+		enter("carCount");
+		await tables.nth(3).waitFor({ state: "attached", timeout: 12000 });
 		if ((await tables.count()) !== 4) throw Error("cars");
+		enter("capacity");
 		const total = await p
 			.locator("#seats0 table.seats-table")
 			.evaluate((table) => {
 				const labels = [...table.querySelectorAll("td")]
-					.map((n) => n.textContent.trim())
+					.map((n) => n.textContent.normalize("NFKC").trim())
 					.filter((t) => /^\d+$/.test(t))
 					.map(Number)
 					.sort((a, b) => a - b);
 				return labels.every((n, i) => n === i + 1) ? labels.length : 0;
 			});
 		if (![50, 64].includes(total)) throw Error("capacity");
+		await check();
+		enter("trainChanged");
+		if ((await selected()) !== match) throw Error("changed");
 		return total;
 	} catch (e) {
 		if (e.name === "TimeoutError" && !p.isClosed())
