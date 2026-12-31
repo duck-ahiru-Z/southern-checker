@@ -18,13 +18,14 @@ if (
 	throw Error("disabled");
 const browser = await chromium.launch();
 let restricted = false;
+let stage = "open";
 try {
 	const p = await browser.newPage({
 		timezoneId: "Asia/Tokyo",
 		locale: "ja-JP",
 		serviceWorkers: "block",
 	});
-	p.setDefaultTimeout(12000);
+	p.setDefaultTimeout(25000);
 	await p.route("**/*", (r) => {
 		if (restricted || new URL(r.request().url()).origin !== site)
 			return r.abort();
@@ -62,6 +63,7 @@ try {
 	await p.getByText("利用規約", { exact: true }).first().waitFor();
 	await p.getByRole("button", { name: "同意する", exact: true }).click();
 	await check();
+	stage = "calendar";
 	await p.waitForLoadState("load");
 	await p.locator("#calDepYmd.hasDatepicker").waitFor();
 	const d = p.locator("#calDepYmd");
@@ -84,6 +86,7 @@ try {
 	}
 	const choose = (n, label) =>
 		p.locator('select[name="' + n + '"]').selectOption({ label });
+	stage = "stations";
 	await p.waitForLoadState("load");
 	await choose("depRoute", "南海線・空港線");
 	await p
@@ -96,6 +99,7 @@ try {
 	await choose("depMm", mm);
 	if ((await d.inputValue()) !== expected) throw Error("date");
 	await check();
+	stage = "search";
 	await p.getByRole("button", { name: "検索", exact: true }).click();
 	await check();
 	const selected = async () =>
@@ -104,6 +108,7 @@ try {
 			.replace(/\s+/g, "");
 	const match = "サザン" + number + "号" + hh + ":" + mm + "発";
 	if ((await selected()) !== match) throw Error("train");
+	stage = "layout";
 	await p.locator('input[name=EactionSeatDisplay][value="座席選択"]').click();
 	await p.locator("table.seats-table").first().waitFor({ state: "attached" });
 	await check();
@@ -123,6 +128,7 @@ try {
 	if (![50, 64].includes(total)) throw Error("capacity");
 	console.log(total);
 } catch (e) {
+	console.error(stage);
 	process.exitCode = restricted ? 43 : e.name === "TimeoutError" ? 42 : 41;
 } finally {
 	await browser.close();

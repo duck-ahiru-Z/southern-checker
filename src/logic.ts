@@ -40,19 +40,9 @@ export function install(next: typeof initial) {
 			)
 				throw Error();
 		}
-	for (const items of Object.values(next.records) as Evidence[][])
-		if (
-			!Array.isArray(items) ||
-			items.some(
-				(x) =>
-					!x ||
-					![12000, 10000].includes(x.model) ||
-					!Number.isFinite(Date.parse(x.checked)),
-			)
-		)
-			throw Error();
+	const validated = readRecords(next.records);
 	data = next;
-	records = next.records;
+	records = validated;
 	calendar = next.calendar;
 	checked = next.checked;
 }
@@ -75,7 +65,31 @@ export type Evidence = {
 	model: number;
 	checked: string;
 };
-export let records = data.records as Record<string, Evidence[]>;
+function readRecords(input: unknown): Record<string, Evidence[]> {
+	if (!input || typeof input !== "object" || Array.isArray(input))
+		throw Error("Invalid records");
+	const result: Record<string, Evidence[]> = {};
+	for (const [key, items] of Object.entries(input)) {
+		if (
+			!/^\d{4}-\d{2}-\d{2}\/([1-9]|[1-5]\d|6[0-8])$/.test(key) ||
+			!Array.isArray(items)
+		)
+			throw Error("Invalid train record");
+		result[key] = items.map((item) => {
+			if (
+				!item ||
+				!["seat", "actual", "operation", "forecast"].includes(item.source) ||
+				![12000, 10000].includes(item.model) ||
+				typeof item.checked !== "string" ||
+				!Number.isFinite(Date.parse(item.checked))
+			)
+				throw Error("Invalid evidence");
+			return { source: item.source, model: item.model, checked: item.checked };
+		});
+	}
+	return result;
+}
+export let records = readRecords(data.records);
 export let calendar = data.calendar as Record<string, string>;
 export let checked = data.checked;
 export const day = (ms: number) =>

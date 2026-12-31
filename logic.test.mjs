@@ -82,3 +82,17 @@ test("later seat replaces previous phase, broken update rejected", async () => {
 	assert.throws(() => install({ ...data, records: { broken: [null] } }));
 	assert.equal((await import("./src/logic.ts")).records, records);
 });
+test("accept seat observations and keep them after invalid source", async () => {
+	const logic = await import("./src/logic.ts");
+	const key = day(now) + "/29";
+	const seat = { checked, source: "seat", model: 10000 };
+	logic.install({ ...data, records: { [key]: [seat] } });
+	assert.throws(() =>
+		logic.install({
+			...data,
+			records: { [key]: [{ ...seat, source: "broken" }] },
+		}),
+	);
+	assert.deepEqual(logic.records[key], [seat]);
+	logic.install({ ...data, records: {} });
+});

@@ -95,12 +95,13 @@ def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep)
         events.append(dict(date=date,number=num,**train,phase=phase,slot=slot,checked=last.isoformat(),
                            source="seat",total=total,model={50:12000,64:10000}.get(total),
                            result=result,changed=total!=previous if previous and total else None))
+        print(date, num, result, flush=True)
         if result=="restricted":
             return result
         failures=failures+1 if result!="ok" else 0
         if failures>=3:
             return "stopped"
-        if result=="failed" and sum(e["phase"]==phase and e["number"]==num for e in events)==1:
+        if slot!="extra-today" and result=="failed" and sum(e["phase"]==phase and e["number"]==num for e in events)==1:
             queue.append((num,last+timedelta(minutes=5)))
     return "complete"
 
@@ -149,6 +150,8 @@ def public_capacity(date, number, phase):
                               env={**os.environ,"OBSERVE_AUTHORIZED":"1"})
     except subprocess.TimeoutExpired:
         raise TimeoutError from None
+    if getattr(result, "stderr", b"").strip() in (b"open",b"calendar",b"stations",b"search",b"layout"):
+        print("stage:",result.stderr.strip().decode("ascii"),flush=True)
     if result.returncode==43:
         raise PermissionError
     if result.returncode==42:
