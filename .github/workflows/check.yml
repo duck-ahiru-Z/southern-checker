@@ -6,17 +6,28 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      slot:
+        description: JST 巡回枠（通常の手動更新は空欄）
+        type: choice
+        options: ['', '04:10', '08:20', '12:20', '17:20', '21:20', '01:30']
+        default: ''
       saved_only:
         description: 保存済みデータだけで再公開
         type: boolean
         default: false
   schedule:
     - cron: '10 19 * * *'
+    - cron: '17,33 19 * * *'
     - cron: '20 23 * * *'
+    - cron: '27,43 23 * * *'
     - cron: '20 3 * * *'
+    - cron: '27,43 3 * * *'
     - cron: '20 8 * * *'
+    - cron: '27,43 8 * * *'
     - cron: '20 12 * * *'
+    - cron: '27,43 12 * * *'
     - cron: '30 16 * * *'
+    - cron: '37,53 16 * * *'
     - cron: '21 19 * * 3'
 permissions:
   contents: read
@@ -26,9 +37,10 @@ concurrency:
 jobs:
   check:
     if: >-
-      github.event_name != 'schedule' ||
+      (github.event_name != 'schedule' && !inputs.slot) ||
+      (inputs.slot && !inputs.saved_only && github.ref == 'refs/heads/main' && vars.OBSERVE_ENABLED == 'true' && vars.DATA_READY == 'true') ||
       (github.event.schedule == '21 19 * * 3' && vars.PDF_WEEKLY == 'true') ||
-      (github.event.schedule != '21 19 * * 3' && vars.OBSERVE_ENABLED == 'true' && vars.DATA_READY == 'true')
+      (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3' && vars.OBSERVE_ENABLED == 'true' && vars.DATA_READY == 'true')
     outputs:
       save: ${{ steps.prepare.outputs.save }}
       incomplete: ${{ steps.prepare.outputs.incomplete }}
@@ -55,13 +67,22 @@ jobs:
           python-version: '3.13'
       - run: pip install -r requirements.txt
       - run: python -m pytest test_update.py test_observe.py -q
-      - run: npm ci
-      - if: github.event_name == 'schedule' && vars.SEAT_PROVIDER == 'ticketless' && github.event.schedule != '30 16 * * *' && github.event.schedule != '21 19 * * 3'
+      - id: gate
+        if: (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3') || inputs.slot
+        env:
+          CRON: ${{ github.event.schedule }}
+          MANUAL_SLOT: ${{ inputs.slot }}
+        run: python observe.py --gate
+      - if: steps.gate.outputs.skip != 'true'
+        run: npm ci
+      - if: steps.gate.outputs.live == 'true' && vars.SEAT_PROVIDER == 'ticketless'
         run: npx playwright install --with-deps chromium
       - id: prepare
+        if: steps.gate.outputs.skip != 'true'
         env:
           SEAT_PROVIDER: ${{ vars.SEAT_PROVIDER }}
           CRON: ${{ github.event.schedule }}
+          MANUAL_SLOT: ${{ inputs.slot }}
           PAGES: ${{ vars.PAGES_READY }}
           SAVED_ONLY: ${{ inputs.saved_only || ((github.event_name == 'push' || github.event_name == 'pull_request') && vars.DATA_READY == 'true') }}
         run: |
@@ -88,7 +109,7 @@ jobs:
           if [ "$PAGES" = true ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
-      - if: failure() && steps.prepare.outcome == 'failure' && github.event_name == 'schedule'
+      - if: failure() && steps.prepare.outcome == 'failure' && (github.event_name == 'schedule' || inputs.slot)
         uses: actions/upload-artifact@v4
         with:
           name: interrupted-observations
@@ -113,9 +134,9 @@ jobs:
           writeFileSync('.cache/typecheck/data.json', JSON.stringify(data))
           JS
           node_modules/.bin/tsc -p .cache/typecheck --noEmit
-      - if: steps.prepare.outputs.expired != 'true'
+      - if: steps.gate.outputs.skip != 'true' && steps.prepare.outputs.expired != 'true'
         run: npm run lint && npm test && npm run build
-      - if: github.event_name != 'schedule'
+      - if: github.event_name != 'schedule' && !inputs.slot
         run: |
           npx playwright install --with-deps chromium
           npm run e2e
@@ -127,7 +148,7 @@ jobs:
     needs: check
     if: >-
       always() && !cancelled() && github.ref == 'refs/heads/main' && needs.check.outputs.save == 'true' &&
-      (needs.check.result == 'success' || (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3'))
+      (needs.check.result == 'success' || inputs.slot || (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
