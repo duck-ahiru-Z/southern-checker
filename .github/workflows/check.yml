@@ -71,24 +71,38 @@ jobs:
           if [ "$PAGES" = true ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
-      - run: npm run lint && npm test && npm run build
-      - if: github.event_name != 'schedule'
-        run: |
-          npx playwright install --with-deps chromium
-          npm run e2e
       - if: steps.prepare.outputs.save == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: data-changes
           path: changes.tar
-          retention-days: 1
+          retention-days: 7
+      - name: Check types with populated seat records in isolation
+        if: github.event_name == 'pull_request'
+        run: |
+          mkdir -p .cache/typecheck
+          cp -r src tsconfig.json .cache/typecheck/
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs'
+          const data = JSON.parse(readFileSync('data.json','utf8'))
+          data.records = {'2026-12-31/29':[{source:'seat', model:10000, checked:data.checked}]}
+          writeFileSync('.cache/typecheck/data.json', JSON.stringify(data))
+          JS
+          node_modules/.bin/tsc -p .cache/typecheck --noEmit
+      - run: npm run lint && npm test && npm run build
+      - if: github.event_name != 'schedule'
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
       - if: steps.prepare.outputs.publish == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
   save:
     needs: check
-    if: github.ref == 'refs/heads/main' && needs.check.outputs.save == 'true'
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' && needs.check.outputs.save == 'true' &&
+      (needs.check.result == 'success' || (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
