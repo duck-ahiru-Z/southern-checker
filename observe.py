@@ -170,7 +170,7 @@ def public_capacity(date, number, phase):
         print("stage: process deadline",flush=True)
         raise TimeoutError from None
     diagnostic=getattr(result,"stderr",b"").strip()
-    if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|origin|destination|time|verify|search|train|layout|table) (timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic):
+    if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|origin|destination|time|verify|search|train|layout|table) (network|timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic):
         print("stage, reason, ms, last document, HTTP:",diagnostic.decode("ascii"),flush=True)
     if result.returncode==43:
         raise PermissionError
@@ -224,6 +224,11 @@ def run():
                     raise TimeoutError
                 return values[str(number)]
             before=len(events)
+            # Job 163955383936 stopped on the first eligible train before saving.
+            if slot=="extra-today" and sum(e["number"]==62 for e in events)==1:
+                events.append(dict(date=date,number=62,**trains(data,date)[62],phase="day",
+                                   slot=slot,checked="2026-12-31T20:22:51+09:00",
+                                   source="seat",total=None,model=None,result="failed",changed=None))
             def save_progress(rows):
                 write(Path("checkpoint")/(date+".json"),rows)
             state=collect(date,slot,trains(data,date),events,public_capacity if live else lookup,
