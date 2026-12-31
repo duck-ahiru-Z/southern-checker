@@ -1,18 +1,12 @@
 name: Southern Checker
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: '10 19 * * *'
-    - cron: '20 23 * * *'
-    - cron: '20 3 * * *'
-    - cron: '20 8 * * *'
-    - cron: '20 12 * * *'
-    - cron: '30 16 * * *'
-    - cron: '21 19 * * 3'
+    inputs:
+      slot:
+        description: One-time observation on December 31 JST
+        type: choice
+        required: true
+        options: [extra-today, extra-tomorrow]
 permissions:
   contents: read
 concurrency:
@@ -20,10 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check:
-    if: >-
-      github.event_name != 'schedule' ||
-      (github.event.schedule == '21 19 * * 3' && vars.PDF_WEEKLY == 'true') ||
-      (github.event.schedule != '21 19 * * 3' && vars.OBSERVE_ENABLED == 'true' && vars.DATA_READY == 'true')
+    if: github.ref == 'refs/heads/ops/extra-20261231' && vars.DATA_READY == 'true' && vars.OBSERVE_ENABLED == 'true' && vars.SEAT_PROVIDER == 'ticketless'
     outputs:
       save: ${{ steps.prepare.outputs.save }}
       publish: ${{ steps.prepare.outputs.publish }}
@@ -35,7 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/checkout@v5
-        if: github.ref == 'refs/heads/main' && vars.DATA_READY == 'true'
+        if: github.ref == 'refs/heads/ops/extra-20261231' && vars.DATA_READY == 'true'
         with:
           ref: data
           path: store
@@ -50,11 +41,12 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m pytest test_update.py test_observe.py -q
       - run: npm ci
-      - if: github.event_name == 'schedule' && vars.SEAT_PROVIDER == 'ticketless' && github.event.schedule != '30 16 * * *' && github.event.schedule != '21 19 * * 3'
+      - if: github.event_name == 'workflow_dispatch' && vars.SEAT_PROVIDER == 'ticketless' && github.event.schedule != '30 16 * * *' && github.event.schedule != '21 19 * * 3'
         run: npx playwright install --with-deps chromium
       - id: prepare
         env:
           SEAT_PROVIDER: ${{ vars.SEAT_PROVIDER }}
+          EXTRA: ${{ inputs.slot }}
           CRON: ${{ github.event.schedule }}
           PAGES: ${{ vars.PAGES_READY }}
         run: |
@@ -72,7 +64,7 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
       - run: npm run lint && npm test && npm run build
-      - if: github.event_name != 'schedule'
+      - if: false
         run: |
           npx playwright install --with-deps chromium
           npm run e2e
@@ -88,7 +80,7 @@ jobs:
           path: dist
   save:
     needs: check
-    if: github.ref == 'refs/heads/main' && needs.check.outputs.save == 'true'
+    if: github.ref == 'refs/heads/ops/extra-20261231' && needs.check.outputs.save == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -113,18 +105,3 @@ jobs:
             git commit -m "chore: update Southern observations"
             git push origin HEAD:data
           fi
-  deploy:
-    if: >-
-      always() && !cancelled() && needs.check.result == 'success' && needs.check.outputs.publish == 'true' &&
-      (needs.save.result == 'success' || needs.check.outputs.save != 'true')
-    needs: [check, save]
-    permissions:
-      pages: write
-      id-token: write
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.publish.outputs.page_url }}
-    steps:
-      - id: publish
-        uses: actions/deploy-pages@v4

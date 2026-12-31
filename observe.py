@@ -19,6 +19,10 @@ def now():
 
 
 def target(slot, at):
+    if slot.startswith("extra-"):
+        if at.date().isoformat() != "2026-12-31" or at.hour >= 17:
+            raise ValueError("Outside one-time operating window")
+        return {"extra-today":"2026-12-31", "extra-tomorrow":"2027-01-01"}[slot]
     hour, minute = map(int, slot.split(":"))
     scheduled = at.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if scheduled > at:
@@ -46,7 +50,7 @@ def trains(data, date):
 
 
 def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep):
-    phase = "night" if slot=="21:20" else "day"
+    phase = "night" if slot in ("21:20","extra-tomorrow") else "day"
     if any(e["result"]=="restricted" for e in events):
         return "restricted"
     queue = []
@@ -156,7 +160,7 @@ def public_capacity(date, number, phase):
 
 def run():
     cron=os.getenv("CRON","")
-    slot=SLOTS.get(cron)
+    slot=SLOTS.get(cron) or os.getenv("EXTRA")
     timetable=ROOT/"timetable.json"
     if slot:
         data=json.loads(timetable.read_text())
@@ -166,6 +170,11 @@ def run():
         if now()-datetime.fromisoformat(data["checked"])>timedelta(days=14):
             raise ValueError("expired timetable")
         date=target(slot,now())
+        if slot=="extra-tomorrow":
+            prior=json.loads((ROOT/"status.json").read_text())
+            if prior["state"]!="complete" or prior["date"]!="2026-12-31":
+                raise ValueError("prior scan incomplete")
+            time.sleep(31)
         path=ROOT/"daily"/(date+".json")
         events=json.loads(path.read_text()) if path.exists() else []
         if slot=="01:30":
@@ -190,6 +199,7 @@ def run():
             write(path,events)
             if len(events)>before:
                 write(status,dict(date=date,slot=slot,state=state,count=len(events)))
+            print(date,state,aggregate(events),flush=True)
     else:
         generate()
         data=json.loads(Path("data.json").read_text())
