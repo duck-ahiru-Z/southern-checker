@@ -23,6 +23,8 @@ npm run e2e
 
 ## データブランチと巡回
 
+DATA_READY が有効なとき、main への push と PR の検証では data の保存済み時刻表・観測結果を使う。巡回中の再公開は main の Run workflow で「保存済みデータだけで再公開」を選ぶ。巡回や data への書き込みは発生しない。検証中に data が更新された場合、古い版の公開は中止する。
+
 既定では更新・公開とも停止。PR は読み取り専用で、main マージ後のみ保存できる。公開リポジトリの data ブランチも公開されるため、再配布許可と入力内容を事前に確認する。
 
 1. DATA_READY=true で Run workflow を一度実行し data/timetable.json（data ブランチ直下）を初期化する。PDF_WEEKLY は週次確認用。

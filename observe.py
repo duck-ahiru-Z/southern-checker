@@ -4,6 +4,7 @@ import os
 import time
 import subprocess
 import re
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -176,6 +177,15 @@ def public_capacity(date, number, phase):
     return int(result.stdout)
 
 
+def publish_saved():
+    data=json.loads((ROOT/"timetable.json").read_text())
+    age=now()-datetime.fromisoformat(data["checked"])
+    if not timedelta() <= age <= timedelta(days=14):
+        raise ValueError("expired timetable")
+    data["records"]={}
+    write(Path("data.json"),merge(data,ROOT))
+
+
 def run():
     cron=os.getenv("CRON","")
     slot=SLOTS.get(cron)
@@ -224,4 +234,7 @@ def run():
 
 
 if __name__=="__main__":
-    run()
+    if sys.argv[1:]==["--saved-only"]:
+        publish_saved()
+    else:
+        run()

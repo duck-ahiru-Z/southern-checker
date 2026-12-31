@@ -139,6 +139,13 @@ def test_pipeline(monkeypatch,tmp_path):
     observe.run()
     assert json.loads(result.read_bytes())["statistics"][DATE]["matches"]==1
     assert len(json.loads((observe.ROOT/"daily"/(DATE+".json")).read_bytes()))==1
+    files={p:p.read_bytes() for p in observe.ROOT.rglob("*.json")}
+    observe.publish_saved()
+    assert json.loads(result.read_bytes())["records"][DATE+"/1"][0]["model"]==12000
+    assert all(p.read_bytes()==raw for p,raw in files.items())
+    local.wait(15*86400)
+    with pytest.raises(ValueError):
+        observe.publish_saved()
 
 
 def test_ticketless_exit_codes(monkeypatch):
