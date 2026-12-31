@@ -20,13 +20,17 @@ def now():
     return datetime.now(JST).replace(microsecond=0)
 
 
+class ExpiredSchedule(ValueError):
+    pass
+
+
 def target(slot, at):
     hour, minute = map(int, slot.split(":"))
     scheduled = at.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if scheduled > at:
         scheduled -= timedelta(days=1)
     if at-scheduled >= timedelta(hours=3):
-        raise ValueError("Expired schedule")
+        raise ExpiredSchedule("Expired schedule")
     delta = {"21:20": 1, "01:30": -1}.get(slot, 0)
     return (scheduled.date()+timedelta(days=delta)).isoformat()
 
@@ -166,7 +170,7 @@ def public_capacity(date, number, phase):
         print("stage: process deadline",flush=True)
         raise TimeoutError from None
     diagnostic=getattr(result,"stderr",b"").strip()
-    if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|origin|destination|time|verify|search|train|layout|table) (timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic):
+    if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|origin|destination|time|verify|search|train|layout|table) (network|timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic):
         print("stage, reason, ms, last document, HTTP:",diagnostic.decode("ascii"),flush=True)
     if result.returncode==43:
         raise PermissionError
@@ -191,13 +195,22 @@ def run():
     slot=SLOTS.get(cron)
     timetable=ROOT/"timetable.json"
     if slot:
+        at=now()
+        try:
+            date=target(slot,at)
+        except ExpiredSchedule:
+            message=f"{slot} JST の実行枠をスキップ。開始時刻 {at.isoformat()} は3時間の期限外です。取得・保存・公開は行いません。"
+            print("::warning::"+message)
+            if os.getenv("GITHUB_STEP_SUMMARY"):
+                with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf8") as summary:
+                    print(message,file=summary)
+            return "expired"
         data=json.loads(timetable.read_text())
         data["records"]={}
         if len(data["calendar"])<30 or any(k not in ("weekday","holiday") for k in data["calendar"].values()):
             raise ValueError("invalid calendar")
         if now()-datetime.fromisoformat(data["checked"])>timedelta(days=14):
             raise ValueError("expired timetable")
-        date=target(slot,now())
         path=ROOT/"daily"/(date+".json")
         events=json.loads(path.read_text()) if path.exists() else []
         if slot=="01:30":
@@ -237,4 +250,5 @@ if __name__=="__main__":
     if sys.argv[1:]==["--saved-only"]:
         publish_saved()
     else:
-        run()
+        if run()=="expired":
+            sys.exit(20)

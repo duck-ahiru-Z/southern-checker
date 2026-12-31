@@ -153,10 +153,19 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 		if (![50, 64].includes(total)) throw Error("capacity");
 		return total;
 	} catch (e) {
-		const code = restricted ? 43 : e.name === "TimeoutError" ? 42 : 41;
+		const transport =
+			network === "failed" &&
+			/net::ERR_(?:CONNECTION_(?:RESET|CLOSED|TIMED_OUT|REFUSED)|TIMED_OUT|NAME_NOT_RESOLVED|NETWORK_CHANGED|EMPTY_RESPONSE)\b/.test(
+				e.message,
+			);
+		const code = restricted
+			? 43
+			: e.name === "TimeoutError" || transport
+				? 42
+				: 41;
 		const detail = [
 			stage,
-			code === 42 ? "timeout" : "invalid",
+			transport ? "network" : code === 42 ? "timeout" : "invalid",
 			Date.now() - since,
 			network,
 			status,
