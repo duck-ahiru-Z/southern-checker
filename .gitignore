@@ -14,4 +14,5 @@ data.json
 test-results/
 .env*
 store/
+checkpoint/
 changes.tar

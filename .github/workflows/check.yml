@@ -34,7 +34,7 @@ jobs:
       publish: ${{ steps.prepare.outputs.publish }}
       base: ${{ steps.prepare.outputs.base }}
     runs-on: ubuntu-latest
-    timeout-minutes: 85
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v5
         with:
@@ -80,6 +80,13 @@ jobs:
           if [ "$PAGES" = true ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
+      - if: failure() && steps.prepare.outcome == 'failure' && github.event_name == 'schedule'
+        uses: actions/upload-artifact@v4
+        with:
+          name: interrupted-observations
+          path: checkpoint/*.json
+          if-no-files-found: ignore
+          retention-days: 7
       - if: steps.prepare.outputs.save == 'true'
         uses: actions/upload-artifact@v4
         with:
