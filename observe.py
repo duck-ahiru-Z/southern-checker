@@ -25,6 +25,10 @@ class ExpiredSchedule(ValueError):
 
 
 def target(slot, at):
+    if slot=="extra-tomorrow":
+        if at.strftime("%Y%m%d%H")!="2026123121" or at.minute>=20:
+            raise ExpiredSchedule
+        return "2027-01-01"
     hour, minute = map(int, slot.split(":"))
     scheduled = at.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if scheduled > at:
@@ -53,13 +57,15 @@ def trains(data, date):
 
 def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep,
             *, checkpoint=None, budget=90*60):
-    phase = "night" if slot=="21:20" else "day"
+    phase = "night" if slot in ("21:20","extra-tomorrow") else "day"
     if any(e["result"]=="restricted" for e in events):
         return "restricted"
     stop_at = clock()+timedelta(seconds=budget)
     queue = []
     for num, train in sorted(schedule.items(), key=lambda pair:pair[1]["departure"]):
         seen = [e for e in events if e["number"]==num and e["phase"]==phase]
+        if slot=="extra-tomorrow" and (num not in (13,24) or len(seen)!=1 or seen[0]["result"]!="failed"):
+            continue
         if any(e["result"]=="ok" for e in seen) or len(seen)>=2:
             continue
         deadline = datetime.fromisoformat(seen[-1]["checked"])+timedelta(minutes=5) if seen else clock()
@@ -192,7 +198,7 @@ def publish_saved():
 
 def run():
     cron=os.getenv("CRON","")
-    slot=SLOTS.get(cron)
+    slot=SLOTS.get(cron) or os.getenv("EXTRA")
     timetable=ROOT/"timetable.json"
     if slot:
         at=now()
