@@ -258,6 +258,24 @@ test("delayed station lists and selected train", async ({ browser }) => {
 				mm: "50",
 			}),
 		).toBe(64);
+		await p.close();
+		await ctx.unroute("**/*");
+		const second = html
+			.replace("<option>南海線", "<option selected>南海線")
+			.replace("if(location.pathname!=='/stations')throw Error();", "")
+			.replace("３１号", "３３号");
+		await ctx.route("**/*", (r) =>
+			r.fulfill({ contentType: "text/html; charset=utf-8", body: second }),
+		);
+		expect(
+			await readCapacity(await ctx.newPage(), {
+				date: "2026-12-31",
+				number: "33",
+				up: false,
+				hh: "14",
+				mm: "50",
+			}),
+		).toBe(64);
 	} finally {
 		await ctx.close();
 	}
@@ -292,3 +310,38 @@ test("connection reset is retryable without disclosing request details", async (
 		await ctx.close();
 	}
 });
+
+for (const limited of [false, true]) {
+	test(
+		"timeout keeps " + (limited ? "restriction stop" : "stage diagnostic"),
+		async ({ browser }) => {
+			const { readCapacity } = await import("./seat-page.mjs");
+			const ctx = await browser.newContext({ serviceWorkers: "block" });
+			try {
+				const p = await ctx.newPage();
+				const base = p.setDefaultTimeout.bind(p);
+				p.setDefaultTimeout = () => base(650);
+				await ctx.route("**/*", (r) =>
+					r.fulfill({
+						contentType: "text/html; charset=utf-8",
+						body: limited
+							? "<div>waiting</div><script>setTimeout(()=>document.body.innerText='アクセス制限',240)</script>"
+							: "<div>waiting</div>",
+					}),
+				);
+				await expect(readCapacity(p, {})).rejects.toMatchObject(
+					limited
+						? { code: 43 }
+						: {
+								code: 42,
+								message: expect.stringMatching(
+									/^entry timeout [0-9]+ response 200$/,
+								),
+							},
+				);
+			} finally {
+				await ctx.close();
+			}
+		},
+	);
+}

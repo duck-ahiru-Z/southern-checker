@@ -9,6 +9,20 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 		stage = step;
 		since = Date.now();
 	}
+	const check = async () => {
+		if (
+			restricted ||
+			(await p
+				.getByText(
+					/アクセス制限|不正なアクセス|アクセスが集中|ロボットでは|画像認証|しばらく時間を/,
+				)
+				.count()) ||
+			(await p.locator('iframe[src*="captcha"]').count())
+		) {
+			restricted = true;
+			throw Error();
+		}
+	};
 	try {
 		p.setDefaultTimeout(25000);
 		p.setDefaultNavigationTimeout(35000);
@@ -31,20 +45,6 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 				void p.close().catch(() => {});
 			}
 		});
-		const check = async () => {
-			if (
-				restricted ||
-				(await p
-					.getByText(
-						/アクセス制限|不正なアクセス|アクセスが集中|ロボットでは|画像認証|しばらく時間を/,
-					)
-					.count()) ||
-				(await p.locator('iframe[src*="captcha"]').count())
-			) {
-				restricted = true;
-				throw Error();
-			}
-		};
 		await p.goto(site + "/sta/web/OnetimeTop.do", {
 			waitUntil: "domcontentloaded",
 		});
@@ -93,16 +93,25 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 		await p.waitForLoadState("domcontentloaded");
 		// The change handler submits the form after selectOption resolves.
 		const route = "南海線・空港線";
-		enter("routeReload");
-		await Promise.all([
-			p.waitForEvent("framenavigated", {
-				predicate: (frame) => frame === p.mainFrame(),
-				timeout: 35000,
-			}),
-			choose("depRoute", route),
-		]);
-		await p.waitForLoadState("domcontentloaded");
-		await check();
+		const currentRoute = await p
+			.locator("select[name=depRoute] option:checked")
+			.first()
+			.textContent();
+		if (
+			currentRoute?.trim() !== route ||
+			(await p.locator("select[name=depSta] option").count()) <= 1
+		) {
+			enter("routeReload");
+			await Promise.all([
+				p.waitForEvent("framenavigated", {
+					predicate: (frame) => frame === p.mainFrame(),
+					timeout: 35000,
+				}),
+				choose("depRoute", route),
+			]);
+			await p.waitForLoadState("domcontentloaded");
+			await check();
+		}
 		enter("routeVerify");
 		if (
 			(

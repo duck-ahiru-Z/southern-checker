@@ -3,6 +3,8 @@ import json
 import os
 import time
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as ReadTimeout
+from contextlib import nullcontext
 import re
 import sys
 from datetime import datetime, timedelta
@@ -195,6 +197,69 @@ def public_capacity(date, number, phase):
     except subprocess.TimeoutExpired:
         print("stage: process deadline",flush=True)
         raise TimeoutError from None
+    return parse_capacity(result)
+
+
+class BrowserSession:
+    """One anonymous browser per run. Only one train can be outstanding."""
+    def __enter__(self):
+        self.reader=ThreadPoolExecutor(max_workers=1)
+        self.proc=None
+        return self
+
+    def close(self):
+        proc=self.proc
+        self.proc=None
+        if proc:
+            try:
+                proc.stdin.close()
+                proc.wait(timeout=5)
+            except (OSError,subprocess.TimeoutExpired):
+                proc.kill()
+                proc.wait()
+            finally:
+                proc.stdout.close()
+
+    def __exit__(self,*args):
+        self.close()
+        self.reader.shutdown()
+
+    def __call__(self,date,number,phase):
+        if not self.proc:
+            try:
+                self.proc=subprocess.Popen(["node","seat.mjs","--batch"],stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                    env={**os.environ,"OBSERVE_AUTHORIZED":"1"})
+            except OSError:
+                raise ConnectionError from None
+        key={"date":date,"number":str(number)}
+        print("observing",date,number,phase,flush=True)
+        try:
+            self.proc.stdin.write((json.dumps(key)+"\n").encode())
+            self.proc.stdin.flush()
+            line=self.reader.submit(self.proc.stdout.readline).result(timeout=100)
+            row=json.loads(line)
+            if not isinstance(row,dict) or any(row.get(k)!=v for k,v in key.items()):
+                raise ValueError("unexpected train")
+            timing=row.get("timing")
+            if isinstance(timing,list) and len(timing)==2 and all(type(v) is int for v in timing):
+                print("initial document connect_ms, response_start_ms:",*timing,flush=True)
+            result=subprocess.CompletedProcess([],row.get("code"),str(row.get("total")).encode(),
+                                               str(row.get("detail","")).encode())
+        except (ReadTimeout,OSError,ValueError) as exc:
+            self.close()
+            print("browser worker failed:",type(exc).__name__,flush=True)
+            raise ConnectionError from None
+        if type(result.returncode) is not int or result.returncode not in (0,41,42,43):
+            print("browser worker returned an invalid result",flush=True)
+            self.close()
+            raise ConnectionError
+        if result.returncode==0 and (type(row.get("total")) is not int or row["total"] not in (50,64)):
+            raise LayoutError("unexpected capacity")
+        return parse_capacity(result)
+
+
+def parse_capacity(result):
     if result.returncode:
         for diagnostic in getattr(result,"stderr",b"").splitlines():
             if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|routeReload|routeVerify|originList|origin|destination|time|verify|searchReady|search|results|train|layout|table|trainChanged|carCount|capacity) (network_[A-Z_]{1,40}|timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic.strip()):
@@ -310,8 +375,8 @@ def run():
             def save_progress(rows):
                 write(Path("checkpoint")/(date+".json"),rows)
             schedule=trains(data,date)
-            state=collect(date,slot,schedule,events,public_capacity if live else lookup,
-                          checkpoint=save_progress)
+            with BrowserSession() if live else nullcontext(lookup) as provider:
+                state=collect(date,slot,schedule,events,provider,checkpoint=save_progress)
             report(date,slot,schedule,events,state)
             print("observation",state,aggregate(events),flush=True)
             write(path,events)
