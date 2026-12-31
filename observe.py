@@ -170,7 +170,7 @@ def public_capacity(date, number, phase):
         print("stage: process deadline",flush=True)
         raise TimeoutError from None
     diagnostic=getattr(result,"stderr",b"").strip()
-    if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|origin|destination|time|verify|search|train|layout|table) (timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic):
+    if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|origin|destination|time|verify|search|train|layout|table) (network|timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic):
         print("stage, reason, ms, last document, HTTP:",diagnostic.decode("ascii"),flush=True)
     if result.returncode==43:
         raise PermissionError

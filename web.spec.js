@@ -263,3 +263,19 @@ test("restriction stops immediately", async ({ browser }) => {
 		await ctx.close();
 	}
 });
+
+test("connection reset is retryable without disclosing request details", async ({
+	browser,
+}) => {
+	const { readCapacity } = await import("./seat-page.mjs");
+	const ctx = await browser.newContext({ serviceWorkers: "block" });
+	try {
+		await ctx.route("**/*", (r) => r.abort("connectionreset"));
+		await expect(readCapacity(await ctx.newPage(), {})).rejects.toMatchObject({
+			code: 42,
+			message: expect.stringMatching(/^open network [0-9]+ failed 0$/),
+		});
+	} finally {
+		await ctx.close();
+	}
+});
