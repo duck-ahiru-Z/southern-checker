@@ -89,8 +89,27 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 			p.locator('select[name="' + n + '"]').selectOption({ label });
 		enter("route");
 		await p.waitForLoadState("load");
-		await choose("depRoute", "南海線・空港線");
-		enter("origin");
+		// The change handler submits the form after selectOption resolves.
+		const route = "南海線・空港線";
+		enter("routeReload");
+		await Promise.all([
+			p.waitForEvent("framenavigated", {
+				predicate: (frame) => frame === p.mainFrame(),
+				timeout: 35000,
+			}),
+			choose("depRoute", route),
+		]);
+		await p.waitForLoadState("domcontentloaded");
+		await check();
+		enter("routeVerify");
+		if (
+			(
+				await p.locator("select[name=depRoute] option:checked").textContent()
+			)?.trim() !== route ||
+			(await d.inputValue()) !== expected
+		)
+			throw Error("route reset");
+		enter("originList");
 		const origin = up ? "和歌山市" : "難波",
 			destination = up ? "難波" : "和歌山市";
 		await p
@@ -98,6 +117,7 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 			.filter({ hasText: origin })
 			.first()
 			.waitFor({ state: "attached" });
+		enter("origin");
 		await choose("depSta", origin);
 		enter("destination");
 		await choose("arrSta", destination);
