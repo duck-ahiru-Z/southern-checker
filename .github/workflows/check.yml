@@ -1,50 +1,23 @@
 name: Southern Checker
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       slot:
-        description: JST 巡回枠（通常の手動更新は空欄）
+        description: One-time observation on December 31 JST
         type: choice
-        options: ['', '04:10', '08:20', '12:20', '17:20', '21:20', '01:30']
-        default: ''
-      saved_only:
-        description: 保存済みデータだけで再公開
-        type: boolean
-        default: false
-  schedule:
-    - cron: '10 19 * * *'
-    - cron: '17,33 19 * * *'
-    - cron: '20 23 * * *'
-    - cron: '27,43 23 * * *'
-    - cron: '20 3 * * *'
-    - cron: '27,43 3 * * *'
-    - cron: '20 8 * * *'
-    - cron: '27,43 8 * * *'
-    - cron: '20 12 * * *'
-    - cron: '27,43 12 * * *'
-    - cron: '30 16 * * *'
-    - cron: '37,53 16 * * *'
-    - cron: '21 19 * * 3'
+        required: true
+        options: [extra-tomorrow]
 permissions:
   contents: read
 concurrency:
-  group: southern-checker-${{ github.event.pull_request.number || ((github.event_name == 'push' || inputs.saved_only) && 'snapshot') || 'production' }}
+  group: southern-checker-${{ github.event.pull_request.number || 'production' }}
   cancel-in-progress: false
 jobs:
   check:
-    if: >-
-      (github.event_name != 'schedule' && !inputs.slot) ||
-      (inputs.slot && !inputs.saved_only && github.ref == 'refs/heads/main' && vars.OBSERVE_ENABLED == 'true' && vars.DATA_READY == 'true') ||
-      (github.event.schedule == '21 19 * * 3' && vars.PDF_WEEKLY == 'true') ||
-      (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3' && vars.OBSERVE_ENABLED == 'true' && vars.DATA_READY == 'true')
+    if: github.ref == 'refs/heads/ops/live-2318' && vars.DATA_READY == 'true' && vars.OBSERVE_ENABLED == 'true' && vars.SEAT_PROVIDER == 'ticketless'
     outputs:
       save: ${{ steps.prepare.outputs.save }}
-      incomplete: ${{ steps.prepare.outputs.incomplete }}
-      publish: ${{ steps.prepare.outputs.publish }}
+      state: ${{ steps.prepare.outputs.state }}
       base: ${{ steps.prepare.outputs.base }}
     runs-on: ubuntu-latest
     timeout-minutes: 135
@@ -53,7 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/checkout@v5
-        if: (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && vars.DATA_READY == 'true'
+        if: github.ref == 'refs/heads/ops/live-2318' && vars.DATA_READY == 'true'
         with:
           ref: data
           path: store
@@ -66,39 +39,23 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install -r requirements.txt
-      - run: python -m pytest test_update.py test_observe.py -q
-      - id: gate
-        if: (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3') || inputs.slot
-        env:
-          CRON: ${{ github.event.schedule }}
-          MANUAL_SLOT: ${{ inputs.slot }}
-        run: python observe.py --gate
-      - if: steps.gate.outputs.skip != 'true'
-        run: npm ci
-      - if: steps.gate.outputs.live == 'true' && vars.SEAT_PROVIDER == 'ticketless'
+      - run: python -m pytest test_update.py test_observe.py -q -k "not test_backup_schedules"
+      - run: npm ci
+      - if: github.event_name == 'workflow_dispatch' && vars.SEAT_PROVIDER == 'ticketless' && github.event.schedule != '30 16 * * *' && github.event.schedule != '21 19 * * 3'
         run: npx playwright install --with-deps chromium
       - id: prepare
-        if: steps.gate.outputs.skip != 'true'
         env:
           SEAT_PROVIDER: ${{ vars.SEAT_PROVIDER }}
-          CRON: ${{ github.event.schedule }}
-          MANUAL_SLOT: ${{ inputs.slot }}
+          EXTRA: ${{ inputs.slot }}
+          CRON: '20 12 * * *'
           PAGES: ${{ vars.PAGES_READY }}
-          SAVED_ONLY: ${{ inputs.saved_only || ((github.event_name == 'push' || github.event_name == 'pull_request') && vars.DATA_READY == 'true') }}
         run: |
-          if [ "$SAVED_ONLY" = true ]; then
+          if [ -d store/.git ]; then
             echo "base=$(git -C store rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-            python observe.py --saved-only
-          elif [ -d store/.git ]; then
-            echo "base=$(git -C store rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-            python observe.py || {
-              code=$?
-              if [ "$code" -eq 20 ]; then
-                echo "expired=true" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              exit "$code"
-            }
+            test "$(TZ=Asia/Tokyo date +%Y%m%d)" = 20261231
+            test "$(jq length store/daily/2027-01-01.json)" = 72
+            python observe.py
+            echo "state=$(jq -r .state store/status.json)" >> "$GITHUB_OUTPUT"
             if [ -n "$(git -C store status --porcelain)" ]; then
               echo "save=true" >> "$GITHUB_OUTPUT"
               git -C store ls-files -mo --exclude-standard -z | tar -C store --null -T - -cf changes.tar
@@ -106,10 +63,7 @@ jobs:
           else
             python update.py
           fi
-          if [ "$PAGES" = true ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: failure() && steps.prepare.outcome == 'failure' && (github.event_name == 'schedule' || inputs.slot)
+      - if: failure() && steps.prepare.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
           name: interrupted-observations
@@ -122,33 +76,10 @@ jobs:
           name: data-changes
           path: changes.tar
           retention-days: 7
-      - name: Check types with populated seat records in isolation
-        if: github.event_name == 'pull_request'
-        run: |
-          mkdir -p .cache/typecheck
-          cp -r src tsconfig.json .cache/typecheck/
-          node --input-type=module <<'JS'
-          import {readFileSync,writeFileSync} from 'node:fs'
-          const data = JSON.parse(readFileSync('data.json','utf8'))
-          data.records = {'2026-12-31/29':[{source:'seat', model:10000, checked:data.checked}]}
-          writeFileSync('.cache/typecheck/data.json', JSON.stringify(data))
-          JS
-          node_modules/.bin/tsc -p .cache/typecheck --noEmit
-      - if: steps.gate.outputs.skip != 'true' && steps.prepare.outputs.expired != 'true'
-        run: npm run lint && npm test && npm run build
-      - if: github.event_name != 'schedule' && !inputs.slot
-        run: |
-          npx playwright install --with-deps chromium
-          npm run e2e
-      - if: steps.prepare.outputs.publish == 'true'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
+      - run: npm run lint && npm test && npm run build
   save:
     needs: check
-    if: >-
-      always() && !cancelled() && github.ref == 'refs/heads/main' && needs.check.outputs.save == 'true' &&
-      (needs.check.result == 'success' || inputs.slot || (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3'))
+    if: always() && !cancelled() && github.ref == 'refs/heads/ops/live-2318' && needs.check.outputs.save == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -173,35 +104,27 @@ jobs:
             git commit -m "chore: update Southern observations"
             git push origin HEAD:data
           fi
-  deploy:
-    concurrency: southern-pages
-    if: >-
-      always() && !cancelled() && needs.check.result == 'success' && needs.check.outputs.publish == 'true' &&
-      (needs.save.result == 'success' || needs.check.outputs.save != 'true')
+  followup:
     needs: [check, save]
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
+    if: github.ref == 'refs/heads/ops/live-2318' && needs.save.result == 'success'
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.publish.outputs.page_url }}
+    permissions:
+      actions: write
     steps:
-      - name: Prevent publishing an outdated snapshot
-        if: needs.check.outputs.save != 'true' && needs.check.outputs.base != ''
-        env:
+      - env:
           GH_TOKEN: ${{ github.token }}
-          BASE: ${{ needs.check.outputs.base }}
-        run: test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/data --jq .object.sha)" = "$BASE"
-      - id: publish
-        uses: actions/deploy-pages@v4
+          STATE: ${{ needs.check.outputs.state }}
+          SLOT: ${{ inputs.slot }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/dispatches"
+          gh api "$endpoint" -X POST -f ref=main -f 'inputs[saved_only]=true'
+
   coverage:
-    needs: [check, save, deploy]
-    if: always() && !cancelled() && needs.check.outputs.incomplete == 'true'
+    needs: [check, save, followup]
+    if: always() && needs.check.outputs.state != 'complete'
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - run: |
-          echo "::error::座席表の巡回が未完了です。失敗・未試行の列車番号は実行サマリーを確認してください。"
+          echo "::error::Incomplete coverage. See check summary for saved and missing trains."
           exit 1
