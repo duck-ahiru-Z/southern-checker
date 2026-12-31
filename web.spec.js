@@ -228,15 +228,24 @@ test("delayed station lists and selected train", async ({ browser }) => {
 		const html = `<meta charset=utf-8><button>会員登録せずに特急券を購入する</button>
 <h2>利用規約</h2><button>同意する</button>
 <input id=calDepYmd class=hasDatepicker value="2026/12/31">
-<select name=depRoute onchange="setTimeout(()=>{a.add(new Option('難波'));b.add(new Option('和歌山市'))},450)"><option></option><option>南海線・空港線</option></select>
-<select name=depSta id=a><option></option><option>堺</option></select><select name=arrSta id=b><option></option></select>
+<select name=depRoute onchange="setTimeout(()=>location.href='/stations',150)"><option></option><option>南海線・空港線</option></select>
+<select name=depSta id=a><option></option><option>堺</option><option>難波</option></select><select name=arrSta id=b><option></option><option>和歌山市</option></select>
 <select name=depHh><option>14</option></select><select name=depMm><option>50</option></select>
-<button onclick="setTimeout(()=>trains.add(new Option('サザン３１号　14:50発')),250)">検索</button>
+<button onclick="if(location.pathname!=='/stations')throw Error();setTimeout(()=>trains.add(new Option('サザン３１号　14:50発')),250)">検索</button>
 <select name=trainCode id=trains></select>
 <input type=button name=EactionSeatDisplay value="座席選択" onclick="document.querySelector('section').hidden=false">
 <section hidden><div id=seats0><table class=seats-table><tr>${Array.from({ length: 64 }, (_, i) => "<td>" + (i + 1) + "</td>").join("")}</tr></table></div>${"<table class=seats-table></table>".repeat(3)}</section>`;
 		await ctx.route("**/*", (r) =>
-			r.fulfill({ contentType: "text/html; charset=utf-8", body: html }),
+			r.fulfill({
+				contentType: "text/html; charset=utf-8",
+				body: r.request().url().endsWith("/stations")
+					? html
+							.replace("<option>和歌山市</option>", "")
+							.replace("<option>難波</option>", "")
+							.replace("<option>南海線", "<option selected>南海線") +
+						`<script>setTimeout(()=>{a.add(new Option('難波'));b.add(new Option('和歌山市'))},450)</script>`
+					: html,
+			}),
 		);
 		expect(
 			await readCapacity(p, {
