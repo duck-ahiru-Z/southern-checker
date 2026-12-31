@@ -5,6 +5,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      saved_only:
+        description: 保存済みデータだけで再公開
+        type: boolean
+        default: false
   schedule:
     - cron: '10 19 * * *'
     - cron: '20 23 * * *'
@@ -16,7 +21,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: southern-checker-${{ github.event.pull_request.number || 'production' }}
+  group: southern-checker-${{ github.event.pull_request.number || ((github.event_name == 'push' || inputs.saved_only) && 'snapshot') || 'production' }}
   cancel-in-progress: false
 jobs:
   check:
@@ -35,7 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/checkout@v5
-        if: github.ref == 'refs/heads/main' && vars.DATA_READY == 'true'
+        if: (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && vars.DATA_READY == 'true'
         with:
           ref: data
           path: store
@@ -57,8 +62,12 @@ jobs:
           SEAT_PROVIDER: ${{ vars.SEAT_PROVIDER }}
           CRON: ${{ github.event.schedule }}
           PAGES: ${{ vars.PAGES_READY }}
+          SAVED_ONLY: ${{ inputs.saved_only || ((github.event_name == 'push' || github.event_name == 'pull_request') && vars.DATA_READY == 'true') }}
         run: |
-          if [ -d store/.git ]; then
+          if [ "$SAVED_ONLY" = true ]; then
+            echo "base=$(git -C store rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            python observe.py --saved-only
+          elif [ -d store/.git ]; then
             echo "base=$(git -C store rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             python observe.py
             if [ -n "$(git -C store status --porcelain)" ]; then
@@ -128,11 +137,13 @@ jobs:
             git push origin HEAD:data
           fi
   deploy:
+    concurrency: southern-pages
     if: >-
       always() && !cancelled() && needs.check.result == 'success' && needs.check.outputs.publish == 'true' &&
       (needs.save.result == 'success' || needs.check.outputs.save != 'true')
     needs: [check, save]
     permissions:
+      contents: read
       pages: write
       id-token: write
     runs-on: ubuntu-latest
@@ -140,5 +151,11 @@ jobs:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
     steps:
+      - name: Prevent publishing an outdated snapshot
+        if: needs.check.outputs.save != 'true' && needs.check.outputs.base != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.check.outputs.base }}
+        run: test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/data --jq .object.sha)" = "$BASE"
       - id: publish
         uses: actions/deploy-pages@v4
