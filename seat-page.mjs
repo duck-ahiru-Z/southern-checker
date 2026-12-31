@@ -45,7 +45,9 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 				throw Error();
 			}
 		};
-		await p.goto(site + "/sta/web/OnetimeTop.do");
+		await p.goto(site + "/sta/web/OnetimeTop.do", {
+			waitUntil: "domcontentloaded",
+		});
 		await check();
 		enter("entry");
 		await p
@@ -61,7 +63,7 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 		await p.getByRole("button", { name: "同意する", exact: true }).click();
 		await check();
 		enter("calendar");
-		await p.waitForLoadState("load");
+		await p.waitForLoadState("domcontentloaded");
 		await p.locator("#calDepYmd.hasDatepicker").waitFor();
 		const d = p.locator("#calDepYmd");
 		const expected = date.replaceAll("-", "/");
@@ -88,7 +90,7 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 		const choose = (n, label) =>
 			p.locator('select[name="' + n + '"]').selectOption({ label });
 		enter("route");
-		await p.waitForLoadState("load");
+		await p.waitForLoadState("domcontentloaded");
 		// The change handler submits the form after selectOption resolves.
 		const route = "南海線・空港線";
 		enter("routeReload");
@@ -142,8 +144,15 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 		}
 		if ((await d.inputValue()) !== expected) throw Error("date");
 		await check();
+		enter("searchReady");
+		const search = p.getByRole("button", { name: "検索", exact: true });
+		await search.waitFor();
 		enter("search");
-		await p.getByRole("button", { name: "検索", exact: true }).click();
+		await search.click({ noWaitAfter: true });
+		enter("results");
+		await p
+			.locator("select[name=trainCode] option:checked")
+			.waitFor({ state: "attached", timeout: 40000 });
 		await check();
 		enter("train");
 		const selected = async () =>
@@ -173,9 +182,11 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 		if (![50, 64].includes(total)) throw Error("capacity");
 		return total;
 	} catch (e) {
+		if (e.name === "TimeoutError" && !p.isClosed())
+			await check().catch(() => {});
 		const transport =
 			network === "failed" &&
-			/net::ERR_(?:CONNECTION_(?:RESET|CLOSED|TIMED_OUT|REFUSED)|TIMED_OUT|NAME_NOT_RESOLVED|NETWORK_CHANGED|EMPTY_RESPONSE)\b/.test(
+			/net::ERR_(?:CONNECTION_(?:RESET|CLOSED|TIMED_OUT|REFUSED)|TIMED_OUT|NAME_NOT_RESOLVED|NETWORK_CHANGED|EMPTY_RESPONSE)\b/.exec(
 				e.message,
 			);
 		const code = restricted
@@ -185,7 +196,11 @@ export async function readCapacity(p, { date, number, hh, mm, up }) {
 				: 41;
 		const detail = [
 			stage,
-			transport ? "network" : code === 42 ? "timeout" : "invalid",
+			transport
+				? "network_" + transport[0].slice(9)
+				: code === 42
+					? "timeout"
+					: "invalid",
 			Date.now() - since,
 			network,
 			status,

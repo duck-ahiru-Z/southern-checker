@@ -95,7 +95,7 @@ def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep,
         deadline=max(clock(),earliest)
         if last:
             deadline=max(deadline,last+timedelta(seconds=31))
-        if deadline+timedelta(seconds=70)>stop_at:
+        if deadline+timedelta(seconds=100)>stop_at:
             return "budget"
         selected=min((row for row in queue if row[1]<=deadline),
                      key=lambda row:schedule[row[0]]["departure"])
@@ -186,13 +186,13 @@ def merge(data, root):
 
 def public_capacity(date, number, phase):
     try:
-        result=subprocess.run(["node","seat.mjs",date,str(number)],capture_output=True,timeout=70,
+        result=subprocess.run(["node","seat.mjs",date,str(number)],capture_output=True,timeout=100,
                               env={**os.environ,"OBSERVE_AUTHORIZED":"1"})
     except subprocess.TimeoutExpired:
         print("stage: process deadline",flush=True)
         raise TimeoutError from None
     diagnostic=getattr(result,"stderr",b"").strip()
-    if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|routeReload|routeVerify|originList|origin|destination|time|verify|search|train|layout|table) (network|timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic):
+    if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|routeReload|routeVerify|originList|origin|destination|time|verify|searchReady|search|results|train|layout|table) (network_[A-Z_]{1,40}|timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic):
         print("stage, reason, ms, last document, HTTP:",diagnostic.decode("ascii"),flush=True)
     if result.returncode==43:
         raise PermissionError

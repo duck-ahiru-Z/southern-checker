@@ -225,7 +225,7 @@ test("delayed station lists and selected train", async ({ browser }) => {
 	const ctx = await browser.newContext({ serviceWorkers: "block" });
 	try {
 		const p = await ctx.newPage();
-		const html = `<meta charset=utf-8><button>会員登録せずに特急券を購入する</button>
+		const html = `<meta charset=utf-8><img src="/slow.png"><button>会員登録せずに特急券を購入する</button>
 <h2>利用規約</h2><button>同意する</button>
 <input id=calDepYmd class=hasDatepicker value="2026/12/31">
 <select name=depRoute onchange="setTimeout(()=>location.href='/stations',150)"><option></option><option>南海線・空港線</option></select>
@@ -236,16 +236,18 @@ test("delayed station lists and selected train", async ({ browser }) => {
 <input type=button name=EactionSeatDisplay value="座席選択" onclick="document.querySelector('section').hidden=false">
 <section hidden><div id=seats0><table class=seats-table><tr>${Array.from({ length: 64 }, (_, i) => "<td>" + (i + 1) + "</td>").join("")}</tr></table></div>${"<table class=seats-table></table>".repeat(3)}</section>`;
 		await ctx.route("**/*", (r) =>
-			r.fulfill({
-				contentType: "text/html; charset=utf-8",
-				body: r.request().url().endsWith("/stations")
-					? html
-							.replace("<option>和歌山市</option>", "")
-							.replace("<option>難波</option>", "")
-							.replace("<option>南海線", "<option selected>南海線") +
-						`<script>setTimeout(()=>{a.add(new Option('難波'));b.add(new Option('和歌山市'))},450)</script>`
-					: html,
-			}),
+			r.request().resourceType() === "image"
+				? undefined
+				: r.fulfill({
+						contentType: "text/html; charset=utf-8",
+						body: r.request().url().endsWith("/stations")
+							? html
+									.replace("<option>和歌山市</option>", "")
+									.replace("<option>難波</option>", "")
+									.replace("<option>南海線", "<option selected>南海線") +
+								`<script>setTimeout(()=>{a.add(new Option('難波'));b.add(new Option('和歌山市'))},450)</script>`
+							: html,
+					}),
 		);
 		expect(
 			await readCapacity(p, {
@@ -282,7 +284,9 @@ test("connection reset is retryable without disclosing request details", async (
 		await ctx.route("**/*", (r) => r.abort("connectionreset"));
 		await expect(readCapacity(await ctx.newPage(), {})).rejects.toMatchObject({
 			code: 42,
-			message: expect.stringMatching(/^open network [0-9]+ failed 0$/),
+			message: expect.stringMatching(
+				/^open network_CONNECTION_RESET [0-9]+ failed 0$/,
+			),
 		});
 	} finally {
 		await ctx.close();
