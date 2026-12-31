@@ -3,6 +3,7 @@ import json
 import os
 import time
 import subprocess
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -45,10 +46,12 @@ def trains(data, date):
             for d in ("up","down") for r in data["table"][d][kind]}
 
 
-def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep):
+def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep,
+            *, checkpoint=None, budget=90*60):
     phase = "night" if slot=="21:20" else "day"
     if any(e["result"]=="restricted" for e in events):
         return "restricted"
+    stop_at = clock()+timedelta(seconds=budget)
     queue = []
     for num, train in sorted(schedule.items(), key=lambda pair:pair[1]["departure"]):
         seen = [e for e in events if e["number"]==num and e["phase"]==phase]
@@ -59,16 +62,25 @@ def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep)
     failures = 0
     last = max((datetime.fromisoformat(e["checked"]) for e in events),default=None)
     while queue:
-        queue.sort(key=lambda x:x[1])
-        num, deadline = queue.pop(0)
+        # Pick the nearest departure among eligible trains, including due retries.
+        earliest = min(deadline for _,deadline in queue)
+        deadline=max(clock(),earliest)
         if last:
-            deadline=max(deadline,last+timedelta(seconds=30))
+            deadline=max(deadline,last+timedelta(seconds=31))
+        if deadline+timedelta(seconds=70)>stop_at:
+            return "budget"
+        selected=min((row for row in queue if row[1]<=deadline),
+                     key=lambda row:schedule[row[0]]["departure"])
+        queue.remove(selected)
+        num=selected[0]
+        train=schedule[num]
+        departure=datetime.fromisoformat(date+"T00:00:00+09:00")+timedelta(minutes=train["departure"])
+        if deadline+timedelta(minutes=4)>=departure:
+            continue
         delay=(deadline-clock()).total_seconds()
         if delay>0:
             sleep(delay)
         at=clock()
-        train=schedule[num]
-        departure=datetime.fromisoformat(date+"T00:00:00+09:00")+timedelta(minutes=train["departure"])
         if at+timedelta(minutes=4)>=departure or (slot=="17:20" and train["departure"]<1040):
             continue
         try:
@@ -91,7 +103,9 @@ def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep)
         events.append(dict(date=date,number=num,**train,phase=phase,slot=slot,checked=last.isoformat(),
                            source="seat",total=total,model={50:12000,64:10000}.get(total),
                            result=result,changed=total!=previous if previous and total else None))
-        print(date, num, result, flush=True)
+        if checkpoint:
+            checkpoint(events)
+        print(date, num, result, "elapsed_s", int((last-at).total_seconds()), flush=True)
         if result=="restricted":
             return result
         failures=failures+1 if result!="ok" else 0
@@ -99,6 +113,9 @@ def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep)
             return "stopped"
         if result=="failed" and sum(e["phase"]==phase and e["number"]==num for e in events)==1:
             queue.append((num,last+timedelta(minutes=5)))
+    successes={e["number"] for e in events if e["phase"]==phase and e["result"]=="ok"}
+    if any(e["phase"]==phase and e["number"] not in successes for e in events):
+        return "partial"
     return "complete"
 
 
@@ -145,9 +162,11 @@ def public_capacity(date, number, phase):
         result=subprocess.run(["node","seat.mjs",date,str(number)],capture_output=True,timeout=70,
                               env={**os.environ,"OBSERVE_AUTHORIZED":"1"})
     except subprocess.TimeoutExpired:
+        print("stage: process deadline",flush=True)
         raise TimeoutError from None
-    if getattr(result, "stderr", b"").strip() in (b"open",b"calendar",b"stations",b"search",b"layout"):
-        print("stage:",result.stderr.strip().decode("ascii"),flush=True)
+    diagnostic=getattr(result,"stderr",b"").strip()
+    if re.fullmatch(rb"(open|entry|terms|consent|calendar|route|origin|destination|time|verify|search|train|layout|table) (timeout|invalid) [0-9]{1,6} (none|failed|response) [0-9]{1,3}", diagnostic):
+        print("stage, reason, ms, last document, HTTP:",diagnostic.decode("ascii"),flush=True)
     if result.returncode==43:
         raise PermissionError
     if result.returncode==42:
@@ -189,7 +208,11 @@ def run():
                     raise TimeoutError
                 return values[str(number)]
             before=len(events)
-            state=collect(date,slot,trains(data,date),events,public_capacity if live else lookup)
+            def save_progress(rows):
+                write(Path("checkpoint")/(date+".json"),rows)
+            state=collect(date,slot,trains(data,date),events,public_capacity if live else lookup,
+                          checkpoint=save_progress)
+            print("observation",state,aggregate(events),flush=True)
             write(path,events)
             if len(events)>before:
                 write(status,dict(date=date,slot=slot,state=state,count=len(events)))

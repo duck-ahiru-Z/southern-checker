@@ -55,6 +55,40 @@ def test_retry():
     assert clock().minute==25
 
 
+def test_retry_before_late_trains():
+    clock=Clock("2027-01-01T04:10")
+    calls=[]
+    def provider(date,num,phase):
+        calls.append((num,clock()))
+        if len(calls)==1:
+            raise TimeoutError
+        return 50
+    schedule={n:dict(t,departure=300+10*n) for n,t in TRAINS.items()}
+    assert collect(DATE,"04:10",schedule,[],provider,clock,clock.wait)=="complete"
+    assert calls[10][0]==1
+    assert timedelta(minutes=5)<=calls[10][1]-calls[0][1]<timedelta(minutes=6)
+    assert len(calls)==69
+
+
+def test_budget_and_resume():
+    clock=Clock("2027-01-01T04:10")
+    events=[]
+    provider=lambda *_:64
+    assert collect(DATE,"04:10",TRAINS,events,provider,clock,clock.wait,budget=100)=="budget"
+    assert len(events)==1
+    assert collect(DATE,"04:10",TRAINS,events,provider,clock,clock.wait)=="complete"
+    assert len(events)==68
+
+
+def test_last_good_checkpoint(tmp_path):
+    path=tmp_path/"checkpoint.json"
+    clock=Clock("2027-01-01T04:10")
+    with pytest.raises(ValueError):
+        collect(DATE,"04:10",TRAINS,[],lambda _,n,phase:50 if n==1 else 0,
+                clock,clock.wait,checkpoint=lambda rows:write(path,rows))
+    assert [r["number"] for r in json.loads(path.read_text())]==[1]
+
+
 @pytest.mark.parametrize("exc,count",[(TimeoutError,3),(PermissionError,1)])
 def test_halt(exc,count):
     clock=Clock("2027-01-01T12:20")
@@ -93,7 +127,7 @@ def test_pipeline(monkeypatch,tmp_path):
     write(observe.ROOT/"timetable.json",data)
     write(observe.ROOT/"imports"/(DATE+"-day.json"),{"1":50})
     real=observe.collect
-    monkeypatch.setattr(observe,"collect",lambda *args:real(*args,clock=local,sleep=local.wait))
+    monkeypatch.setattr(observe,"collect",lambda *args,**kw:real(*args,clock=local,sleep=local.wait,**kw))
     observe.run()
     result=Path("data.json")
     previous=result.read_bytes()

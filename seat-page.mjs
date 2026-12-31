@@ -1,0 +1,166 @@
+const site = "https://www.club-nankai.jp";
+export async function readCapacity(p, { date, number, hh, mm, up }) {
+	let restricted = false;
+	let stage = "open";
+	let since = Date.now();
+	let status = 0;
+	let network = "none";
+	function enter(step) {
+		stage = step;
+		since = Date.now();
+	}
+	try {
+		p.setDefaultTimeout(25000);
+		p.setDefaultNavigationTimeout(35000);
+		p.on("requestfailed", (r) => {
+			if (r.resourceType() === "document" && new URL(r.url()).origin === site)
+				network = "failed";
+		});
+		await p.route("**/*", (r) => {
+			if (restricted || new URL(r.request().url()).origin !== site)
+				return r.abort();
+			return r.fallback();
+		});
+		p.on("response", (r) => {
+			if (r.request().resourceType() === "document") {
+				status = r.status();
+				network = "response";
+			}
+			if ([401, 403, 429].includes(r.status())) {
+				restricted = true;
+				void p.close().catch(() => {});
+			}
+		});
+		const check = async () => {
+			if (
+				restricted ||
+				(await p
+					.getByText(
+						/アクセス制限|不正なアクセス|アクセスが集中|ロボットでは|画像認証|しばらく時間を/,
+					)
+					.count()) ||
+				(await p.locator('iframe[src*="captcha"]').count())
+			) {
+				restricted = true;
+				throw Error();
+			}
+		};
+		await p.goto(site + "/sta/web/OnetimeTop.do");
+		await check();
+		enter("entry");
+		await p
+			.getByRole("button", {
+				name: "会員登録せずに特急券を購入する",
+				exact: true,
+			})
+			.click();
+		await check();
+		enter("terms");
+		await p.getByText("利用規約", { exact: true }).first().waitFor();
+		enter("consent");
+		await p.getByRole("button", { name: "同意する", exact: true }).click();
+		await check();
+		enter("calendar");
+		await p.waitForLoadState("load");
+		await p.locator("#calDepYmd.hasDatepicker").waitFor();
+		const d = p.locator("#calDepYmd");
+		const expected = date.replaceAll("-", "/");
+		if ((await d.inputValue()) !== expected) {
+			const [year, month, dd] = date.split("-").map(Number);
+			await p.locator(".btn-item-calender").click();
+			const cell = p
+				.locator(
+					'.ui-datepicker-calendar td[data-year="' +
+						year +
+						'"][data-month="' +
+						(month - 1) +
+						'"]',
+				)
+				.getByText(String(dd), { exact: true });
+			await p.locator(".ui-datepicker-calendar").first().waitFor();
+			if (!(await cell.count())) await p.locator(".ui-datepicker-next").click();
+			await cell.click();
+			await p.waitForFunction(
+				(value) => document.querySelector("#calDepYmd")?.value === value,
+				expected,
+			);
+		}
+		const choose = (n, label) =>
+			p.locator('select[name="' + n + '"]').selectOption({ label });
+		enter("route");
+		await p.waitForLoadState("load");
+		await choose("depRoute", "南海線・空港線");
+		enter("origin");
+		const origin = up ? "和歌山市" : "難波",
+			destination = up ? "難波" : "和歌山市";
+		await p
+			.locator("select[name=depSta] option")
+			.filter({ hasText: origin })
+			.first()
+			.waitFor({ state: "attached" });
+		await choose("depSta", origin);
+		enter("destination");
+		await choose("arrSta", destination);
+		enter("time");
+		await choose("depHh", hh);
+		await choose("depMm", mm);
+		enter("verify");
+		for (const [name, value] of Object.entries({
+			depSta: origin,
+			arrSta: destination,
+			depHh: hh,
+			depMm: mm,
+		})) {
+			if (
+				(
+					await p
+						.locator("select[name=" + name + "] option:checked")
+						.textContent()
+				)?.trim() !== value
+			)
+				throw Error("selection changed");
+		}
+		if ((await d.inputValue()) !== expected) throw Error("date");
+		await check();
+		enter("search");
+		await p.getByRole("button", { name: "検索", exact: true }).click();
+		await check();
+		enter("train");
+		const selected = async () =>
+			(await p.locator("select[name=trainCode] option:checked").textContent())
+				.normalize("NFKC")
+				.replace(/\s+/g, "");
+		const match = "サザン" + number + "号" + hh + ":" + mm + "発";
+		if ((await selected()) !== match) throw Error("train");
+		enter("layout");
+		await p.locator('input[name=EactionSeatDisplay][value="座席選択"]').click();
+		enter("table");
+		await p.locator("table.seats-table").first().waitFor({ state: "attached" });
+		await check();
+		if ((await selected()) !== match) throw Error("changed");
+		const tables = p.locator("table.seats-table");
+		if ((await tables.count()) !== 4) throw Error("cars");
+		const total = await p
+			.locator("#seats0 table.seats-table")
+			.evaluate((table) => {
+				const labels = [...table.querySelectorAll("td")]
+					.map((n) => n.textContent.trim())
+					.filter((t) => /^\d+$/.test(t))
+					.map(Number)
+					.sort((a, b) => a - b);
+				return labels.every((n, i) => n === i + 1) ? labels.length : 0;
+			});
+		if (![50, 64].includes(total)) throw Error("capacity");
+		return total;
+	} catch (e) {
+		const code = restricted ? 43 : e.name === "TimeoutError" ? 42 : 41;
+		const detail = [
+			stage,
+			code === 42 ? "timeout" : "invalid",
+			Date.now() - since,
+			network,
+			status,
+		].join(" ");
+		throw Object.assign(new Error(detail), { code });
+	}
+}
