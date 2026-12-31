@@ -51,8 +51,31 @@ def trains(data, date):
             for d in ("up","down") for r in data["table"][d][kind]}
 
 
+def coverage(slot, schedule, events):
+    phase = "night" if slot=="21:20" else "day"
+    seen = {e["number"] for e in events if e["phase"]==phase}
+    ok = {e["number"] for e in events if e["phase"]==phase and e["result"]=="ok"}
+    return sorted((set(schedule) & seen)-ok), sorted(set(schedule)-seen)
+
+
+def report(date, slot, schedule, events, state):
+    failed, untouched = coverage(slot,schedule,events)
+    total = len(schedule)
+    count = total-len(failed)-len(untouched)
+    summary = (f"{date} / {slot} JST / {state} — 座席表取得 {count}/{total} 本\n\n"
+               f"- 失敗 {len(failed)} 本　{', '.join(map(str,failed))}\n"
+               f"- 未試行 {len(untouched)} 本　{', '.join(map(str,untouched))}\n")
+    print(summary)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf8") as f:
+            print(summary,file=f)
+    if os.getenv("GITHUB_OUTPUT") and (state!="complete" or not total or count!=total):
+        with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as f:
+            print("incomplete=true",file=f)
+
+
 def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep,
-            *, checkpoint=None, budget=90*60):
+            *, checkpoint=None, budget=120*60):
     phase = "night" if slot=="21:20" else "day"
     if any(e["result"]=="restricted" for e in events):
         return "restricted"
@@ -118,8 +141,7 @@ def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep,
             return "stopped"
         if result=="failed" and sum(e["phase"]==phase and e["number"]==num for e in events)==1:
             queue.append((num,last+timedelta(minutes=5)))
-    successes={e["number"] for e in events if e["phase"]==phase and e["result"]=="ok"}
-    if any(e["phase"]==phase and e["number"] not in successes for e in events):
+    if any(coverage(slot,schedule,events)):
         return "partial"
     return "complete"
 
@@ -233,8 +255,10 @@ def run():
             before=len(events)
             def save_progress(rows):
                 write(Path("checkpoint")/(date+".json"),rows)
-            state=collect(date,slot,trains(data,date),events,public_capacity if live else lookup,
+            schedule=trains(data,date)
+            state=collect(date,slot,schedule,events,public_capacity if live else lookup,
                           checkpoint=save_progress)
+            report(date,slot,schedule,events,state)
             print("observation",state,aggregate(events),flush=True)
             write(path,events)
             if len(events)>before:

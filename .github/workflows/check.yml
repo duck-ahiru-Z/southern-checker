@@ -31,10 +31,11 @@ jobs:
       (github.event.schedule != '21 19 * * 3' && vars.OBSERVE_ENABLED == 'true' && vars.DATA_READY == 'true')
     outputs:
       save: ${{ steps.prepare.outputs.save }}
+      incomplete: ${{ steps.prepare.outputs.incomplete }}
       publish: ${{ steps.prepare.outputs.publish }}
       base: ${{ steps.prepare.outputs.base }}
     runs-on: ubuntu-latest
-    timeout-minutes: 105
+    timeout-minutes: 135
     steps:
       - uses: actions/checkout@v5
         with:
@@ -174,3 +175,12 @@ jobs:
         run: test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/data --jq .object.sha)" = "$BASE"
       - id: publish
         uses: actions/deploy-pages@v4
+  coverage:
+    needs: [check, save, deploy]
+    if: always() && !cancelled() && needs.check.outputs.incomplete == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error::座席表の巡回が未完了です。失敗・未試行の列車番号は実行サマリーを確認してください。"
+          exit 1
