@@ -21,6 +21,10 @@ def now():
 
 
 def target(slot, at):
+    if slot.startswith("extra-"):
+        if at.date().isoformat()!="2026-12-31" or at.hour<20:
+            raise ValueError("Outside special window")
+        return {"extra-today":"2026-12-31","extra-tomorrow":"2027-01-01"}[slot]
     hour, minute = map(int, slot.split(":"))
     scheduled = at.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if scheduled > at:
@@ -49,7 +53,7 @@ def trains(data, date):
 
 def collect(date, slot, schedule, events, provider, clock=now, sleep=time.sleep,
             *, checkpoint=None, budget=90*60):
-    phase = "night" if slot=="21:20" else "day"
+    phase = "night" if slot in ("21:20","extra-tomorrow") else "day"
     if any(e["result"]=="restricted" for e in events):
         return "restricted"
     stop_at = clock()+timedelta(seconds=budget)
@@ -188,7 +192,7 @@ def publish_saved():
 
 def run():
     cron=os.getenv("CRON","")
-    slot=SLOTS.get(cron)
+    slot=SLOTS.get(cron) or os.getenv("EXTRA")
     timetable=ROOT/"timetable.json"
     if slot:
         data=json.loads(timetable.read_text())
@@ -198,6 +202,8 @@ def run():
         if now()-datetime.fromisoformat(data["checked"])>timedelta(days=14):
             raise ValueError("expired timetable")
         date=target(slot,now())
+        if slot=="extra-tomorrow":
+            time.sleep(31)
         path=ROOT/"daily"/(date+".json")
         events=json.loads(path.read_text()) if path.exists() else []
         if slot=="01:30":
