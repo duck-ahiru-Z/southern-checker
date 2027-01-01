@@ -21,6 +21,8 @@ test("one cron emits exactly six main dispatches per JST day", async () => {
 				time,
 				{ GITHUB_TOKEN: "fixture" },
 				async (url, options) => {
+					assert.equal(options.redirect, "manual");
+					assert.equal(options.headers.Authorization, "Bearer fixture");
 					assert.equal(
 						url,
 						"https://api.github.com/repos/duck-ahiru-Z/southern-checker/actions/workflows/check.yml/dispatches",
@@ -60,4 +62,21 @@ test("expired, paused and missing credentials never send, rejected posts never r
 	assert.equal(calls, 0);
 	await assert.rejects(dispatch(time, env, send, time), /HTTP 403/);
 	assert.equal(calls, 1);
+});
+
+test("never follow redirects with a GitHub credential", async () => {
+	const time = Date.UTC(2027, 0, 1, 3, 20);
+	await assert.rejects(
+		dispatch(
+			time,
+			{ GITHUB_TOKEN: " fixture " },
+			async (url, options) => {
+				assert.equal(options.redirect, "manual");
+				assert.equal(options.headers.Authorization, "Bearer fixture");
+				return { ok: false, status: 307 };
+			},
+			time,
+		),
+		/HTTP 307/,
+	);
 });

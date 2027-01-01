@@ -9,10 +9,10 @@ export async function dispatch(time, env, send = fetch, now = Date.now()) {
 	if (!env.GITHUB_TOKEN) throw Error("Missing GitHub credential");
 	const response = await send(endpoint, {
 		method: "POST",
-		redirect: "error",
+		redirect: "manual",
 		headers: {
 			Accept: "application/vnd.github+json",
-			Authorization: "Bearer " + env.GITHUB_TOKEN,
+			Authorization: "Bearer " + env.GITHUB_TOKEN.trim(),
 			"User-Agent": "southern-checker-clock",
 			"Content-Type": "application/json",
 		},
