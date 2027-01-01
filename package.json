@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "test": "node --test logic.test.mjs",
+    "test": "node --test logic.test.mjs scheduler/clock.test.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build --base=/southern-checker/",
     "lint": "biome lint src --diagnostic-level=error",

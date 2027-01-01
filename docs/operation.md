@@ -35,6 +35,17 @@ DATA_READY が有効なとき、main への push と PR の検証では data の
 
 ## 観測失敗の切り分け
 
+### Cloudflare からの起動
+
+専用 Worker `southern-checker-clock` は外部公開せず、UTC の 3・8・12・16・19・23 時の各 10・20・30 分に起動する。Cron は 1 枠で、1 日 18 回のうち日本時間の指定 6 回だけ main の check.yml に対象枠を渡す。残り 12 回は外部通信しない。南海へのアクセス、保存、公開は従来どおり GitHub Actions で行う。GitHub 標準の定期実行も予備として残し、同じ排他制御と保存履歴を使う。
+
+- 初回と変更時は `wrangler deploy --config scheduler/wrangler.jsonc` を実行する。Cloudflare 側の時刻反映には時間がかかる場合がある。
+- GitHub の fine-grained token はこのリポジトリだけに Actions の読み書きを許可し、`wrangler secret put GITHUB_TOKEN --config scheduler/wrangler.jsonc` の非表示入力で登録・更新する。期限切れ前に更新する。ファイルやチャットに貼らない。
+- 両経路の収集停止には GitHub の OBSERVE_ENABLED を false にし、進行中のジョブを停止する。Worker からの起動依頼だけを止める場合は Worker の環境変数 PAUSED を true にする。GitHub の予備起動は継続する。
+- 検証は GitHub の workflow_dispatch の履歴と check のサマリー、data の日別履歴、Pages の公開結果を照合する。Worker の正常終了だけでは取得成功を示さない。
+
+### 巡回ログ
+
 - ログの stage は操作中の工程、ms はその工程の経過時間。HTTP は直近の文書応答で、操作の失敗原因を直接示すものではない。URL、Cookie、HTML、個々の座席状態は記録しない。
 - 1列車の応答待ちは最大100秒。巡回中だけ匿名ブラウザを共有し、列車ごとに新しいページを開いて処理後に閉じる。ブラウザの状態はファイルに書き出さない。初期文書の connect_ms は接続に要した時間（-1 は測定値なし）、response_start_ms は応答開始までの時間。これだけでは回線障害の原因を断定できない。応答待ちは画面遷移35秒、要素25秒。再試行は5分経過後に発車順で処理する。発車4分前以降は検索しない。連続3失敗とアクセス制限時の停止を優先する。
 - partial は未取得あり、budget は120分の巡回枠に収まらないため途中終了。成功分を保存し、後続の対象枠で残りを処理する。対象枠がない場合は未確認のままになる。前日夜と当日を分け、時刻表全体に対する失敗・未試行の列車番号を実行サマリーに表示する。取得漏れがあると保存・公開の処理後に coverage ジョブが失敗する。coverage 単独の再実行では再取得されない。

@@ -16,3 +16,5 @@ test-results/
 store/
 checkpoint/
 changes.tar
+.wrangler/
+.dev.vars*
