@@ -62,18 +62,48 @@ def coverage(slot, schedule, events):
     return sorted((set(schedule) & seen)-ok), sorted(set(schedule)-seen)
 
 
-def report(date, slot, schedule, events, state):
+REFILL = {"08:20", "12:20", "17:20"}
+
+
+def slot_schedule(date, slot, schedule, events, at):
+    if not schedule:
+        raise ValueError("empty timetable")
+    if slot not in REFILL:
+        return schedule
+    midnight=datetime.fromisoformat(date+"T00:00:00+09:00")
+    eligible={}
+    for num,train in schedule.items():
+        if slot=="17:20" and train["departure"]<1040:
+            continue
+        seen=[e for e in events if e["phase"]=="day" and e["number"]==num]
+        if len(seen)>=2 or any(e["result"]=="ok" for e in seen):
+            continue
+        ready=at
+        if seen:
+            ready=max(at,datetime.fromisoformat(seen[-1]["checked"])+timedelta(minutes=5))
+        if ready+timedelta(minutes=4)<midnight+timedelta(minutes=train["departure"]):
+            eligible[num]=train
+    return eligible
+
+
+def report(date, slot, schedule, events, state, *, full=None):
     failed, untouched = coverage(slot,schedule,events)
     total = len(schedule)
     count = total-len(failed)-len(untouched)
-    summary = (f"{date} / {slot} JST / {state} — 座席表取得 {count}/{total} 本\n\n"
+    summary = (f"{date} / {slot} JST / {state} — 今回の対象 {total} 本（取得 {count} 本）\n\n"
                f"- 失敗 {len(failed)} 本　{', '.join(map(str,failed))}\n"
                f"- 未試行 {len(untouched)} 本　{', '.join(map(str,untouched))}\n")
+    full = schedule if full is None else full
+    day_failed,day_untouched=coverage(slot,full,events)
+    missing=sorted(set(full)-{e["number"] for e in events if e["result"]=="ok"})
+    phase="前夜" if slot=="21:20" else "当日"
+    summary+=f"\n{phase}の観測 {len(full)-len(day_failed)-len(day_untouched)}/{len(full)} 本"
+    summary+=f"\n\n前夜・当日とも未取得 {len(missing)} 本　{', '.join(map(str,missing))}\n"
     print(summary)
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf8") as f:
             print(summary,file=f)
-    if os.getenv("GITHUB_OUTPUT") and (state!="complete" or not total or count!=total):
+    if os.getenv("GITHUB_OUTPUT") and (state!="complete" or not full or count!=total):
         with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as f:
             print("incomplete=true",file=f)
 
@@ -336,6 +366,19 @@ def gate():
         delay=(at.hour*60+at.minute-hh*60-mm)%1440
         message=f"{date} / {slot} JST / 判定時刻 {at.isoformat()} / 定刻から{delay}分 / "
         message+="履歴あり・重複実行をスキップ" if skip else "実行"
+        if not skip and slot in REFILL:
+            data=json.loads((ROOT/"timetable.json").read_text())
+            if not timedelta() <= at-datetime.fromisoformat(data["checked"]) <= timedelta(days=14):
+                raise ValueError("expired timetable")
+            status=ROOT/"status.json"
+            if status.exists() and json.loads(status.read_text())["state"]=="restricted":
+                raise SystemExit("Paused after restriction")
+            full=trains(data,date)
+            events=json.loads(path.read_text()) if path.exists() else []
+            if not slot_schedule(date,slot,full,events,at):
+                skip=True
+                message=f"{date} / {slot} JST / 補完対象なし。取得・保存・公開を省略"
+                report(date,slot,{},events,"complete",full=full)
     print(message)
     with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf8") as f:
         print(message,file=f)
@@ -390,10 +433,11 @@ def run():
             before=len(events)
             def save_progress(rows):
                 write(Path("checkpoint")/(date+".json"),rows)
-            schedule=trains(data,date)
+            full=trains(data,date)
+            schedule=slot_schedule(date,slot,full,events,at)
             with BrowserSession() if live else nullcontext(lookup) as provider:
                 state=collect(date,slot,schedule,events,provider,checkpoint=save_progress)
-            report(date,slot,schedule,events,state)
+            report(date,slot,schedule,events,state,full=full)
             print("observation",state,aggregate(events),flush=True)
             write(path,events)
             if len(events)>before:
