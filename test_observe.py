@@ -178,16 +178,16 @@ def test_missing_departed_and_failed_are_reported(tmp_path,monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_OUTPUT","output")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY","summary")
-    clock=Clock("2027-01-01T12:20")
-    schedule={n:dict(TRAINS[n],departure=600) for n in range(1,5)}
+    clock=Clock("2027-01-01T04:10")
+    schedule={n:dict(TRAINS[n],departure=240) for n in range(1,5)}
     def row(n,phase,result):
         return dict(number=n,phase=phase,result=result,checked=clock().isoformat())
     events=[row(1,"night","ok"),row(2,"day","failed"),row(3,"day","failed"),
             row(3,"day","ok"),row(4,"day","ok")]
-    state=collect(DATE,"12:20",schedule,events,lambda *_:pytest.fail(),clock,clock.wait)
+    state=collect(DATE,"04:10",schedule,events,lambda *_:pytest.fail(),clock,clock.wait)
     assert state=="partial"
-    assert observe.coverage("12:20",schedule,events)==([2],[1])
-    observe.report(DATE,"12:20",schedule,events,state)
+    assert observe.coverage("04:10",schedule,events)==([2],[1])
+    observe.report(DATE,"04:10",schedule,events,state)
     assert "2/4" in Path("summary").read_text(encoding="utf8")
     assert Path("output").read_text().strip()=="incomplete=true"
 
@@ -324,3 +324,43 @@ def test_realistic_interrupted_run_preserves_known_totals(tmp_path,monkeypatch):
     assert len(json.loads((observe.ROOT/"daily"/(DATE+".json")).read_text()))==4
     assert list(json.loads(Path("data.json").read_text())["records"])==[DATE+"/1"]
     assert "incomplete=true" in Path("output").read_text()
+
+@pytest.mark.parametrize("stamp",["17:20","18:57"])
+def test_evening_no_work_skips_before_setup(tmp_path,monkeypatch,stamp):
+    import observe
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT","output")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY","summary")
+    monkeypatch.setenv("MANUAL_SLOT","17:20")
+    monkeypatch.delenv("CRON",raising=False)
+    clock=Clock(DATE+"T"+stamp)
+    monkeypatch.setattr(observe,"now",clock)
+    rows=[dict(number=n,p=False,times=[t]) for n,t in enumerate([360,700,1200],1)]
+    write(observe.ROOT/"timetable.json",dict(checked=clock().isoformat(),calendar={DATE:"holiday"},
+          table={"up":{"holiday":[]},"down":{"holiday":rows}}))
+    events=[dict(number=2,slot="08:20",phase="day",result="failed",checked=clock().isoformat()),
+            dict(number=3,slot="12:20",phase="day",result="ok",checked=clock().isoformat())]
+    write(observe.ROOT/"daily"/(DATE+".json"),events)
+    observe.gate()
+    assert Path("output").read_text().strip()=="skip=true"
+    assert "補完対象なし" in Path("summary").read_text(encoding="utf8")
+
+
+@pytest.mark.parametrize("ok",[True,False])
+def test_refill_scope_and_real_failure(tmp_path,monkeypatch,ok):
+    import observe
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT","output")
+    clock=Clock(DATE+"T17:20")
+    full={1:dict(TRAINS[1],departure=500),2:TRAINS[2],3:TRAINS[3]}
+    events=[dict(number=3,phase="day",result="failed",checked=clock().isoformat())]*2
+    scoped=observe.slot_schedule(DATE,"17:20",full,events,clock())
+    assert list(scoped)==[2]
+    def provider(*args):
+        if ok:
+            return 50
+        raise TimeoutError
+    state=collect(DATE,"17:20",scoped,events,provider,clock,clock.wait)
+    observe.report(DATE,"17:20",scoped,events,state,full=full)
+    assert state==("complete" if ok else "partial")
+    assert Path("output").exists()!=ok
