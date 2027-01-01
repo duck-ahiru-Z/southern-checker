@@ -53,6 +53,7 @@ jobs:
       - id: gate
         if: (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3') || inputs.slot
         env:
+          PINNED_SLOT: ${{ needs.check.outputs.deferred || needs.reserve.outputs.deferred }}
           PREFER_AWS: ${{ runner.os == 'Linux' && vars.SEAT_PROVIDER == 'ticketless' && vars.RUNNER_POLICY != 'default' }}
           CRON: ${{ github.event.schedule }}
           MANUAL_SLOT: ${{ inputs.slot }}
@@ -145,8 +146,6 @@ jobs:
   reserve:
     needs: check
     if: needs.check.result == 'success' && needs.check.outputs.deferred != ''
-    env:
-      PINNED_SLOT: ${{ needs.check.outputs.deferred }}
     outputs: *results
     runs-on: ubuntu-latest
     timeout-minutes: 135
@@ -154,8 +153,6 @@ jobs:
   alternative:
     needs: reserve
     if: needs.reserve.result == 'success' && needs.reserve.outputs.deferred != ''
-    env:
-      PINNED_SLOT: ${{ needs.reserve.outputs.deferred }}
     outputs: *results
     runs-on: macos-15
     timeout-minutes: 135
