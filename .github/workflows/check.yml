@@ -32,14 +32,15 @@ jobs:
       (inputs.slot && !inputs.saved_only && github.ref == 'refs/heads/main' && vars.OBSERVE_ENABLED == 'true' && vars.DATA_READY == 'true') ||
       (github.event.schedule == '21 19 * * 3' && vars.PDF_WEEKLY == 'true') ||
       (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3' && vars.OBSERVE_ENABLED == 'true' && vars.DATA_READY == 'true')
-    outputs:
+    outputs: &results
+      deferred: ${{ steps.gate.outputs.deferred }}
       save: ${{ steps.prepare.outputs.save }}
       incomplete: ${{ steps.prepare.outputs.incomplete }}
       publish: ${{ steps.prepare.outputs.publish }}
       base: ${{ steps.prepare.outputs.base }}
     runs-on: ubuntu-latest
     timeout-minutes: 135
-    steps:
+    steps: &checks
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -52,6 +53,8 @@ jobs:
       - id: gate
         if: (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3') || inputs.slot
         env:
+          PINNED_SLOT: ${{ needs.check.outputs.deferred || needs.reserve.outputs.deferred }}
+          PREFER_AWS: ${{ runner.os == 'Linux' && vars.SEAT_PROVIDER == 'ticketless' && vars.RUNNER_POLICY != 'default' }}
           CRON: ${{ github.event.schedule }}
           MANUAL_SLOT: ${{ inputs.slot }}
         run: python3 observe.py --gate
@@ -138,11 +141,27 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
-  save:
+  # A placement decision is made before connecting. These jobs cannot run
+  # after an observation, a restriction, or any error in the previous job.
+  reserve:
     needs: check
+    if: needs.check.result == 'success' && needs.check.outputs.deferred != ''
+    outputs: *results
+    runs-on: ubuntu-latest
+    timeout-minutes: 135
+    steps: *checks
+  alternative:
+    needs: reserve
+    if: needs.reserve.result == 'success' && needs.reserve.outputs.deferred != ''
+    outputs: *results
+    runs-on: macos-15
+    timeout-minutes: 135
+    steps: *checks
+  save:
+    needs: [check, reserve, alternative]
     if: >-
-      always() && !cancelled() && github.ref == 'refs/heads/main' && needs.check.outputs.save == 'true' &&
-      (needs.check.result == 'success' || inputs.slot || (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3'))
+      always() && !cancelled() && github.ref == 'refs/heads/main' && (needs.check.outputs.save || needs.reserve.outputs.save || needs.alternative.outputs.save) == 'true' &&
+      (!contains(needs.*.result, 'failure') || inputs.slot || (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -156,7 +175,7 @@ jobs:
           name: data-changes
       - working-directory: store
         env:
-          BASE: ${{ needs.check.outputs.base }}
+          BASE: ${{ (needs.check.outputs.base || needs.reserve.outputs.base || needs.alternative.outputs.base) }}
         run: |
           test "$(git rev-parse HEAD)" = "$BASE"
           tar -xf ../changes.tar
@@ -170,9 +189,9 @@ jobs:
   deploy:
     concurrency: southern-pages
     if: >-
-      always() && !cancelled() && needs.check.result == 'success' && needs.check.outputs.publish == 'true' &&
-      (needs.save.result == 'success' || needs.check.outputs.save != 'true')
-    needs: [check, save]
+      always() && !cancelled() && !contains(needs.*.result, 'failure') && (needs.check.outputs.publish || needs.reserve.outputs.publish || needs.alternative.outputs.publish) == 'true' &&
+      (needs.save.result == 'success' || (needs.check.outputs.save || needs.reserve.outputs.save || needs.alternative.outputs.save) != 'true')
+    needs: [check, reserve, alternative, save]
     permissions:
       contents: read
       pages: write
@@ -183,16 +202,16 @@ jobs:
       url: ${{ steps.publish.outputs.page_url }}
     steps:
       - name: Prevent publishing an outdated snapshot
-        if: needs.check.outputs.save != 'true' && needs.check.outputs.base != ''
+        if: (needs.check.outputs.save || needs.reserve.outputs.save || needs.alternative.outputs.save) != 'true' && (needs.check.outputs.base || needs.reserve.outputs.base || needs.alternative.outputs.base) != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE: ${{ needs.check.outputs.base }}
+          BASE: ${{ (needs.check.outputs.base || needs.reserve.outputs.base || needs.alternative.outputs.base) }}
         run: test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/data --jq .object.sha)" = "$BASE"
       - id: publish
         uses: actions/deploy-pages@v4
   coverage:
-    needs: [check, save, deploy]
-    if: always() && !cancelled() && needs.check.outputs.incomplete == 'true'
+    needs: [check, reserve, alternative, save, deploy]
+    if: always() && !cancelled() && (needs.check.outputs.incomplete || needs.reserve.outputs.incomplete || needs.alternative.outputs.incomplete) == 'true'
     runs-on: ubuntu-latest
     permissions: {}
     steps:

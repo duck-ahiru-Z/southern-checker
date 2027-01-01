@@ -346,11 +346,24 @@ def requested_slot(at=None):
         raise ValueError("Unknown schedule")
 
 
+def runner_type(root=Path("/sys/class/dmi/id")):
+    # Only local public hardware labels; no metadata or network requests.
+    try:
+        vendor=(root/"sys_vendor").read_text().strip().lower()
+    except OSError:
+        return "unknown"
+    if "amazon ec2" in vendor:
+        return "aws"
+    if "microsoft" in vendor:
+        return "microsoft"
+    return "unknown"
+
+
 def gate():
     at=now()
-    slot=requested_slot(at)
-    if not slot:
-        raise ValueError("Missing slot")
+    slot=os.getenv("PINNED_SLOT") or requested_slot(at)
+    if slot not in SLOTS.values():
+        raise ValueError("Missing or invalid slot")
     try:
         date=target(slot,at)
     except ExpiredSchedule:
@@ -379,11 +392,24 @@ def gate():
                 skip=True
                 message=f"{date} / {slot} JST / 補完対象なし。取得・保存・公開を省略"
                 report(date,slot,{},events,"complete",full=full)
+    defer=False
+    if not skip and slot!="01:30" and os.getenv("PREFER_AWS")=="true":
+        status=ROOT/"status.json"
+        if status.exists() and json.loads(status.read_text())["state"]=="restricted":
+            raise SystemExit("Paused after restriction")
+        vendor=runner_type()
+        # Unknown platforms retain normal behavior rather than guessing.
+        defer=vendor=="microsoft"
+        message+=f" / runner={vendor}"
+        if defer:
+            message+=" / 取得前に次の実行環境へ引き継ぎ"
     print(message)
     with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf8") as f:
         print(message,file=f)
     with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as f:
-        if skip:
+        if defer:
+            print(f"deferred={slot}",file=f)
+        if skip or defer:
             print("skip=true",file=f)
         else:
             print(f"slot={slot}",file=f)

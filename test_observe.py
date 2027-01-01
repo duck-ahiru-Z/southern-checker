@@ -364,3 +364,45 @@ def test_refill_scope_and_real_failure(tmp_path,monkeypatch,ok):
     observe.report(DATE,"17:20",scoped,events,state,full=full)
     assert state==("complete" if ok else "partial")
     assert Path("output").exists()!=ok
+
+
+@pytest.mark.parametrize("vendor,expected",[
+    ("Amazon EC2","aws"), ("Microsoft Corporation","microsoft"),
+    ("unrecognized","unknown"), (None,"unknown")])
+def test_runner_type(tmp_path,vendor,expected):
+    import observe
+    if vendor:
+        (tmp_path/"sys_vendor").write_text(vendor)
+    assert observe.runner_type(tmp_path)==expected
+
+
+def test_placement_before_contact_only(tmp_path,monkeypatch):
+    import observe
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT","output")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY","summary")
+    monkeypatch.setenv("PREFER_AWS","true")
+    monkeypatch.setenv("MANUAL_SLOT","21:20")
+    monkeypatch.delenv("CRON",raising=False)
+    monkeypatch.setattr(observe,"now",Clock("2026-12-31T21:25"))
+    def check(expected):
+        Path("output").write_text("")
+        observe.gate()
+        assert Path("output").read_text().splitlines()==expected
+    monkeypatch.setattr(observe,"runner_type",lambda:"microsoft")
+    check(["deferred=21:20","skip=true"])
+    monkeypatch.setenv("PINNED_SLOT","21:20")
+    monkeypatch.setattr(observe,"runner_type",lambda:"aws")
+    check(["slot=21:20","live=true"])
+    monkeypatch.setattr(observe,"runner_type",lambda:"microsoft")
+    write(observe.ROOT/"status.json",dict(state="restricted"))
+    with pytest.raises(SystemExit):
+        observe.gate()
+    (observe.ROOT/"status.json").unlink()
+    monkeypatch.setenv("PREFER_AWS","false")
+    check(["slot=21:20","live=true"])
+    monkeypatch.setenv("PREFER_AWS","true")
+    write(observe.ROOT/"daily"/(DATE+".json"),[dict(slot="21:20",result="failed")])
+    check(["skip=true"])
+    monkeypatch.setattr(observe,"now",Clock("2027-01-01T00:21"))
+    check(["skip=true"])
