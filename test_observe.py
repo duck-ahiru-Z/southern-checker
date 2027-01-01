@@ -202,21 +202,25 @@ def test_slow_full_day_without_extra_requests():
     assert len(events)==68 and clock().hour==5
 
 
-def test_backup_schedules(monkeypatch):
+@pytest.mark.parametrize("stamp,expected",[
+    ("00:05","21:20"),("01:30","01:30"),("04:09","01:30"),
+    ("04:10","04:10"),("04:58","04:10"),("07:02","04:10"),
+    ("08:20","08:20"),("09:18","08:20"),("09:48","08:20"),
+    ("12:20","12:20"),("17:20","17:20"),("20:15","17:20"),("21:20","21:20")
+])
+def test_actual_start_selects_slot(monkeypatch,stamp,expected):
     import observe
     workflow=Path(".github/workflows/check.yml").read_text(encoding="utf8")
-    for cron,slot in SLOTS.items():
-        minute,rest=cron.split(" ",1)
-        for key in (cron,f"{int(minute)+7},{int(minute)+23} {rest}"):
-            assert f"cron: '{key}'" in workflow
-            monkeypatch.setenv("CRON",key)
-            assert observe.requested_slot()==slot
+    for key in observe.WAKEUPS:
+        assert f"cron: '{key}'" in workflow
+        monkeypatch.setenv("CRON",key)
+        assert observe.requested_slot(Clock(DATE+"T"+stamp)())==expected
 
 
 def test_gate_after_midnight(tmp_path,monkeypatch):
     import observe
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("CRON","27,43 12 * * *")
+    monkeypatch.setenv("CRON","10,30,50 * * * *")
     monkeypatch.setenv("GITHUB_OUTPUT","output")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY","summary")
     monkeypatch.setattr(observe,"now",Clock("2027-01-01T00:05"))
@@ -226,7 +230,7 @@ def test_gate_after_midnight(tmp_path,monkeypatch):
         assert Path("output").read_text().strip()==expected
     path=observe.ROOT/"daily"/(DATE+".json")
     write(path,[dict(slot="extra-tomorrow")])
-    check("live=true")
+    check("slot=21:20\nlive=true")
     write(path,[dict(slot="21:20",result="failed")])
     check("skip=true")
     monkeypatch.setenv("CRON","20 12 * * *")
