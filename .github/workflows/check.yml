@@ -16,18 +16,9 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '10 19 * * *'
-    - cron: '17,33 19 * * *'
-    - cron: '20 23 * * *'
-    - cron: '27,43 23 * * *'
-    - cron: '20 3 * * *'
-    - cron: '27,43 3 * * *'
-    - cron: '20 8 * * *'
-    - cron: '27,43 8 * * *'
-    - cron: '20 12 * * *'
-    - cron: '27,43 12 * * *'
-    - cron: '30 16 * * *'
-    - cron: '37,53 16 * * *'
+    # Wake-ups only. The gate resolves the slot from the actual JST start.
+    - cron: '10,30,50 * * * *'
+    - cron: '20 3,8,12,23 * * *'
     - cron: '21 19 * * 3'
 permissions:
   contents: read
@@ -58,21 +49,25 @@ jobs:
           ref: data
           path: store
           persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - run: pip install -r requirements.txt
-      - run: python -m pytest test_update.py test_observe.py -q
       - id: gate
         if: (github.event_name == 'schedule' && github.event.schedule != '21 19 * * 3') || inputs.slot
         env:
           CRON: ${{ github.event.schedule }}
           MANUAL_SLOT: ${{ inputs.slot }}
-        run: python observe.py --gate
+        run: python3 observe.py --gate
+      - if: steps.gate.outputs.skip != 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - if: steps.gate.outputs.skip != 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - if: steps.gate.outputs.skip != 'true'
+        run: pip install -r requirements.txt
+      - if: steps.gate.outputs.skip != 'true'
+        run: python -m pytest test_update.py test_observe.py -q
       - if: steps.gate.outputs.skip != 'true'
         run: npm ci
       - if: steps.gate.outputs.live == 'true' && vars.SEAT_PROVIDER == 'ticketless'
@@ -81,8 +76,7 @@ jobs:
         if: steps.gate.outputs.skip != 'true'
         env:
           SEAT_PROVIDER: ${{ vars.SEAT_PROVIDER }}
-          CRON: ${{ github.event.schedule }}
-          MANUAL_SLOT: ${{ inputs.slot }}
+          MANUAL_SLOT: ${{ steps.gate.outputs.slot }}
           PAGES: ${{ vars.PAGES_READY }}
           SAVED_ONLY: ${{ inputs.saved_only || ((github.event_name == 'push' || github.event_name == 'pull_request') && vars.DATA_READY == 'true') }}
         run: |

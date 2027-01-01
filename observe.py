@@ -10,7 +10,9 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from update import JST, generate
+from datetime import timezone
+
+JST = timezone(timedelta(hours=9))
 
 ROOT = Path("store")
 SLOTS = {"10 19 * * *": "04:10", "20 23 * * *": "08:20",
@@ -287,26 +289,38 @@ def publish_saved():
     write(Path("data.json"),merge(data,ROOT))
 
 
-def requested_slot():
+WAKEUPS = {"10,30,50 * * * *", "20 3,8,12,23 * * *"}
+
+
+def current_slot(at):
+    # Use the most recent scheduled start, including the previous evening.
+    minute=at.hour*60+at.minute
+    def age(slot):
+        hh,mm=map(int,slot.split(":"))
+        return (minute-hh*60-mm)%1440
+    return min(SLOTS.values(),key=age)
+
+
+def requested_slot(at=None):
     manual=os.getenv("MANUAL_SLOT","")
     cron=os.getenv("CRON","")
     if manual:
         if cron or manual not in SLOTS.values():
             raise ValueError("Invalid manual slot")
         return manual
-    for key,slot in SLOTS.items():
-        minute,rest=key.split(" ",1)
-        if cron in (key,f"{int(minute)+7},{int(minute)+23} {rest}"):
-            return slot
+    if cron in WAKEUPS:
+        return current_slot(at or now())
+    if cron in SLOTS:
+        return SLOTS[cron]
     if cron and cron!="21 19 * * 3":
         raise ValueError("Unknown schedule")
 
 
 def gate():
-    slot=requested_slot()
+    at=now()
+    slot=requested_slot(at)
     if not slot:
         raise ValueError("Missing slot")
-    at=now()
     try:
         date=target(slot,at)
     except ExpiredSchedule:
@@ -328,8 +342,10 @@ def gate():
     with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as f:
         if skip:
             print("skip=true",file=f)
-        elif slot!="01:30":
-            print("live=true",file=f)
+        else:
+            print(f"slot={slot}",file=f)
+            if slot!="01:30":
+                print("live=true",file=f)
 
 
 def run():
@@ -383,6 +399,7 @@ def run():
             if len(events)>before:
                 write(status,dict(date=date,slot=slot,state=state,count=len(events)))
     else:
+        from update import generate
         generate()
         data=json.loads(Path("data.json").read_text())
         write(timetable,{k:data[k] for k in ("table","calendar","checked")})
